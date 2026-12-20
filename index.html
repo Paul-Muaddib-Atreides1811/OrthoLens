@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.4.0";</script>
+  <script>window.ORTHOLENS_VERSION = "2.5.0";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens</title>
@@ -77,9 +77,14 @@
     <section id="log" class="tab">
       <div class="warn">Don't enter patient identifiers (names, MRN, DOB). Entries stay on your devices (and in your private sync repository if cloud sync is on).</div>
       <form id="logForm" class="grid" autocomplete="off">
-        <label class="full">Procedure <input name="procedure" required placeholder="Start typing: IMN tibia, TKA, ACL…" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
-        <label>CPT <input name="cpt" placeholder="e.g. 27759" inputmode="numeric" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
-        <label>Category <select name="category"></select></label>
+        <div class="full casemode" role="group" aria-label="How to enter the procedure">
+          <button type="button" data-cmode="cpt">📋 CPT list</button><button type="button" data-cmode="custom" title="Diagnosis pro tindakan, no CPT">✍️ Custom</button>
+        </div>
+        <label class="full cx">Diagnosis <input name="dx" placeholder="e.g. Flexion contracture DIP 2 manus sinistra" autocapitalize="sentences" autocorrect="off" spellcheck="false" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
+        <label class="full cx">Tindakan / procedure (pro…) <input name="tx" placeholder="e.g. Release contracture + ORIF wire" autocapitalize="sentences" autocorrect="off" spellcheck="false" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
+        <label class="full cp">Procedure <input name="procedure" required placeholder="Start typing: IMN tibia, TKA, ACL…" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
+        <label class="cp">CPT <input name="cpt" placeholder="e.g. 27759" inputmode="numeric" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
+        <label class="catlbl">Category <select name="category"></select></label>
         <label>Date <input name="date" type="date" required></label>
         <label>Role
           <select name="role"><option>Surgeon</option><option>Assistant</option><option>Teaching assistant</option></select>
@@ -91,7 +96,7 @@
         <button class="primary" type="submit">Add case</button>
         <button type="button" id="logRepeat">Repeat last case</button>
       </form>
-      <p class="muted tiny">CPT suggestions are a convenience list: confirm codes with the current CPT book or your coder.</p>
+      <p class="muted tiny cptnote">CPT suggestions are a convenience list: confirm codes with the current CPT book or your coder.</p>
 
       <details id="logSummary" class="panel">
         <summary>Summary</summary>

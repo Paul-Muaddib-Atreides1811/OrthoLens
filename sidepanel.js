@@ -607,6 +607,69 @@
     form.elements.cpt.value = code;
     form.elements.category.value = x[2];
   }
+  /* Custom entry (e.g. Indonesian style "diagnosis pro tindakan", no CPT). */
+  var COMMON_TX = ["ORIF plate and screws", "ORIF K-wire", "ORIF wire", "CRIF K-wire", "ORIF tension band wiring", "ORIF lag screw", "Intramedullary nailing",
+    "External fixation", "Debridement", "Debridement + irrigation", "Release contracture", "Tendon repair", "Tenolysis", "Tendon transfer", "Nerve repair",
+    "Amputation", "Disarticulation", "Skin graft (STSG)", "Local flap", "Sequestrectomy", "Curettage + bone graft", "Wide excision", "Excision biopsy",
+    "Removal of implant", "Closed reduction + cast", "Open reduction", "Arthrodesis", "Osteotomy", "Arthroscopy", "Hemiarthroplasty", "Total hip arthroplasty",
+    "Total knee arthroplasty", "Fasciotomy", "Carpal tunnel release", "Trigger finger release", "Ponseti casting", "Percutaneous tenotomy", "Laminectomy", "Posterior stabilization + fusion"];
+  var CAT_GUESS = [
+    [/\b(manus|digiti|dig|dip|pip|mcp|cmc|metacarp\w*|phalan\w*|pollicis|thumb|finger|wrist|carp\w*|scaphoid|trigger|tendon flexor|distal radius|antebrachii distal)\b/i, "Hand & wrist"],
+    [/\b(pedis|pedal|ankle|talus|calcane\w*|metatars\w*|hallux|achilles|malleol\w*|cruris distal|pilon)\b/i, "Foot & ankle"],
+    [/\b(vertebra\w*|spine|spinal|lumbal\w*|lumbar|thorac\w*|cervical|servikal|spondyl\w*|laminectom\w*|hnp|scoliosis|skoliosis)\b/i, "Spine"],
+    [/\b(arthroplasty|artroplasti|tha|tka|thr|tkr|hemiarthroplasty|bipolar)\b/i, "Arthroplasty"],
+    [/\b(acl|pcl|menisc\w*|arthroscop\w*|artroskop\w*|rotator cuff|bankart|labrum|slap)\b/i, "Sports"],
+    [/\b(tumou?r|gct|osteosarcoma|sarcoma|chondro\w*|metasta\w*|wide excision|enchondroma|osteochondroma)\b/i, "Oncology"],
+    [/\b(ctev|ddh|ponseti|perthes|scfe|blount|anak|pediatric|paediatric)\b/i, "Pediatrics"],
+    [/\b(fracture|fraktur|dislocation|dislokasi|orif|crif|oref|nail\w*|open fracture|gustilo)\b/i, "Trauma"]];
+  var catTouched = false;
+  form.elements.category.addEventListener("change", function () { catTouched = true; });
+  function guessCat() {
+    if (catTouched) return;
+    var t = form.elements.dx.value + " " + form.elements.tx.value;
+    for (var i = 0; i < CAT_GUESS.length; i++) if (CAT_GUESS[i][0].test(t)) { form.elements.category.value = CAT_GUESS[i][1]; return; }
+  }
+  form.elements.dx.addEventListener("input", guessCat);
+  form.elements.tx.addEventListener("input", guessCat);
+  var caseMode = "cpt";
+  try { caseMode = localStorage.getItem("olCaseMode") || "cpt"; } catch (e) { /* ignore */ }
+  function setCaseMode(m) {
+    caseMode = m === "custom" ? "custom" : "cpt";
+    try { localStorage.setItem("olCaseMode", caseMode); } catch (e) { /* ignore */ }
+    form.classList.toggle("custom", caseMode === "custom");
+    $("#log").classList.toggle("customlog", caseMode === "custom");
+    form.elements.procedure.required = caseMode === "cpt";
+    form.elements.tx.required = caseMode === "custom";
+    $$("[data-cmode]").forEach(function (b) { b.classList.toggle("on", b.dataset.cmode === caseMode); b.setAttribute("aria-pressed", b.dataset.cmode === caseMode); });
+  }
+  $$("[data-cmode]").forEach(function (b) { b.addEventListener("click", function () { setCaseMode(b.dataset.cmode); (caseMode === "custom" ? form.elements.dx : form.elements.procedure).focus(); }); });
+  setCaseMode(caseMode);
+  function pastValues(get) {
+    var seen = {}, out = [];
+    S.cases.slice().reverse().forEach(function (c) { (get(c) || []).forEach(function (v) { v = String(v || "").trim(); var k = v.toLowerCase(); if (v && !seen[k]) { seen[k] = 1; out.push(v); } }); });
+    return out;
+  }
+  suggest(form.elements.dx, function (q) {
+    var ws = words(q); if (!ws.length) return [];
+    return pastValues(function (c) { return [c.dx]; }).filter(function (v) { return matches(v, ws); }).slice(0, 6)
+      .map(function (v) { return { label: v, sub: "🕘 used before", v: v }; });
+  }, function (it) { form.elements.dx.value = it.v; guessCat(); });
+  // Tindakan: suggests for the part after the last "+", so "Release contracture + ORIF w…" works.
+  suggest(form.elements.tx, function (q) {
+    var parts = q.split("+"), last = parts[parts.length - 1].trim(), ws = words(last);
+    if (!ws.length) return [];
+    var mine = pastValues(function (c) { return String(c.tx || "").split("+"); });
+    var seen = {}, out = [];
+    mine.concat(COMMON_TX).forEach(function (v, i) {
+      var k = v.toLowerCase(); if (seen[k] || out.length >= 7 || !matches(v, ws)) return;
+      seen[k] = 1; out.push({ label: v, sub: i < mine.length ? "🕘 used before" : "", v: v });
+    });
+    return out;
+  }, function (it) {
+    var parts = form.elements.tx.value.split("+"); parts[parts.length - 1] = parts.length > 1 ? " " + it.v : it.v;
+    form.elements.tx.value = parts.join("+"); guessCat();
+  });
+
   suggest(form.elements.procedure, function (q) {
     var ws = words(q); if (!ws.length) return [];
     var out = [], seen = {};
@@ -654,7 +717,7 @@
     var inAy = S.cases.filter(function (c) { return c.date >= ay; });
     function table(key, list, limit) {
       var counts = {};
-      list.forEach(function (c) { var k = c[key] || "Other"; counts[k] = (counts[k] || 0) + 1; });
+      list.forEach(function (c) { var k = (key === "procedure" && c.custom && c.tx ? c.tx : c[key]) || "Other"; counts[k] = (counts[k] || 0) + 1; });
       var keys = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, limit || 99);
       var max = Math.max.apply(null, keys.map(function (k) { return counts[k]; }).concat([1]));
       return keys.length ? '<table class="stat">' + keys.map(function (k) {
@@ -671,6 +734,7 @@
 
   // "Tibial shaft fracture, intramedullary nail — 27759" → "tibial shaft fracture, intramedullary nail"
   function caseTopic(c) {
+    if (c.custom) return [c.dx, c.tx].filter(Boolean).join(", ").replace(/\s+/g, " ").trim();
     return String(c.procedure || "").replace(/\s*[—–-]\s*\d{4,5}\s*$/, "").replace(/\b\d{5}\b/g, "").replace(/\(.*?\)/g, " ").replace(/\s+/g, " ").trim();
   }
   $("#logList").addEventListener("click", function (e) {
@@ -690,7 +754,8 @@
       return !f || FIELDS.some(function (k) { return String(c[k] || "").toLowerCase().indexOf(f) !== -1; });
     });
     $("#logList").innerHTML = list.length ? list.map(function (c) {
-      return '<div class="case"><div><strong>' + esc(c.procedure) + "</strong>" + (c.cpt ? " · " + esc(c.cpt) : "") +
+      var title = c.custom && c.dx && c.tx ? esc(c.dx) + ' <i class="pro">pro</i> <strong>' + esc(c.tx) + "</strong>" : "<strong>" + esc(c.procedure) + "</strong>";
+      return '<div class="case"><div>' + title + (c.cpt ? " · " + esc(c.cpt) : "") + (c.custom ? ' <span class="ctag">custom</span>' : "") +
         '<div class="m">' + esc(c.date) + " · " + esc(c.role) + (c.category ? " · " + esc(c.category) : "") +
         (c.attending ? " · " + esc(c.attending) : "") + (c.rotation ? " · " + esc(c.rotation) : "") + "</div>" +
         (c.notes ? '<div class="m">' + esc(c.notes) + "</div>" : "") +
@@ -707,18 +772,26 @@
     var fd = new FormData(form);
     var c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
     FIELDS.forEach(function (f) { c[f] = String(fd.get(f) || "").trim(); });
+    if (caseMode === "custom") {
+      c.custom = true; c.dx = String(fd.get("dx") || "").trim(); c.tx = String(fd.get("tx") || "").trim(); c.cpt = "";
+      if (!c.dx && !c.tx) { form.elements.tx.focus(); return toast("Enter the diagnosis and tindakan"); }
+      c.procedure = c.dx && c.tx ? c.dx + " pro " + c.tx : c.dx || c.tx;
+    }
     S.cases.push(c); saveCases(); renderCases();
+    catTouched = false;
     var keep = { date: c.date, role: c.role, attending: c.attending, site: c.site, rotation: c.rotation };
     form.reset();
     Object.keys(keep).forEach(function (k) { form.elements[k].value = keep[k]; });
-    form.elements.procedure.focus();
+    (caseMode === "custom" ? form.elements.dx : form.elements.procedure).focus();
     toast("Case added");
   });
 
   $("#logRepeat").addEventListener("click", function () {
     var last = S.cases[S.cases.length - 1];
     if (!last) return toast("No previous case");
+    setCaseMode(last.custom ? "custom" : "cpt");
     FIELDS.forEach(function (f) { if (f !== "date" && f !== "notes" && form.elements[f]) form.elements[f].value = last[f] || ""; });
+    if (last.custom) { form.elements.dx.value = last.dx || ""; form.elements.tx.value = last.tx || ""; catTouched = true; }
     toast("Filled from last case: check the date");
   });
 
@@ -747,8 +820,8 @@
   }
   $("#logExport").addEventListener("click", function () {
     if (!S.cases.length) return toast("Nothing to export");
-    var head = ["Date", "Role", "Procedure", "CPT", "Category", "Attending", "Site", "Rotation", "Notes"];
-    var lines = [head.join(",")].concat(S.cases.map(function (c) { return FIELDS.map(function (f) { return csvCell(c[f]); }).join(","); }));
+    var head = ["Date", "Role", "Procedure", "CPT", "Category", "Attending", "Site", "Rotation", "Notes", "Diagnosis", "Tindakan"];
+    var lines = [head.join(",")].concat(S.cases.map(function (c) { return FIELDS.map(function (f) { return csvCell(c[f]); }).concat([csvCell(c.dx), csvCell(c.tx)]).join(","); }));
     download("ortholens-caselog-" + localDate() + ".csv", lines.join("\n"), "text/csv");
   });
   $("#logClear").addEventListener("click", function () {
