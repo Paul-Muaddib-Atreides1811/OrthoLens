@@ -53,3 +53,4 @@ html.phone { -webkit-text-size-adjust: 100%; }
 .phone .wtodo input[type=checkbox] { width: 20px; height: 20px; margin-top: 1px; }
 .phone .wdetail p, .phone .wdx { font-size: 14px; }
 .phone .wcard { padding: 12px; }
+.phone .wask textarea { font-size: 16px; min-height: 44px; }

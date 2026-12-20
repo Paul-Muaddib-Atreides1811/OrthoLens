@@ -49,7 +49,9 @@
       .replace(/([^\s*_~])[*_~]+(?=[\s).,:;!?]|$)/g, "$1");
   }
   function cleanText(t) {
-    return String(t || "").replace(/[\u2060\u200b\u200c\u200d\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r/g, "")
+    return String(t || "").replace(/\r\n?|[\u2028\u2029\u0085\u000b\u000c]/g, "\n")
+      .replace(/[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ")
+      .replace(/＊/g, "*")
       .split("\n").map(function (l) { return /^\s*[_\-=]{3,}\s*$/.test(l) ? l : stripWa(l); }).join("\n");
   }
   function stripBullet(l) { return l.replace(/^\s*(?:[•●▪◦*·-]|\d+\s*[.)](?=\s))\s*/, "").trim(); }
@@ -233,8 +235,8 @@
   function pid(h) { return h.mrn ? "mrn:" + h.mrn : "name:" + norm(h.title + " " + h.name); }
   function todoKey(t) { return norm(t).slice(0, 80); }
 
-  function importReport(text, date) {
-    var parsed = parseReport(text);
+  function importReport(text, date) { return importParsed(parseReport(text), date); }
+  function importParsed(parsed, date) {
     if (!parsed.length) return { n: 0 };
     var seen = {}, added = 0, updated = 0, order = [];
     parsed.forEach(function (x) {
@@ -265,6 +267,153 @@
     meta.wardOrder = order.concat(meta.wardOrder.filter(function (w) { return order.indexOf(w) === -1; }));
     meta.lastImport = date; saveMeta(); save();
     return { n: parsed.length, added: added, updated: updated };
+  }
+
+  /* ================= AI reader: any report format ================= */
+  // Identifiers are masked on the device before the text goes to the AI and put back after.
+  var TITLE_WORDS = "Tn|Ny|Nn|Nona|An|By|Sdr|Sdri|Mr|Mrs|Ms|Bpk|Bapak|Ibu|Anak";
+  function mask(text) {
+    var map = {}, byName = {}, n = 0, r = 0, byNum = {};
+    var rx = new RegExp("\\b(" + TITLE_WORDS + ")\\.?[ \\t]+([A-Z][A-Za-z'’.\\- ]{0,60}?)(?=[ \\t]*(?:\\/|,|\\(|\\||;|:|\\s-\\s|\\d|\\n|$))", "gm");
+    text = text.replace(rx, function (m, t, name) {
+      name = name.trim(); if (!name) return m;
+      var k = byName[name.toLowerCase()];
+      if (!k) { k = "PASIEN_" + (++n); byName[name.toLowerCase()] = k; map[k] = name; }
+      return t + ". " + k;
+    });
+    // "Nama: Budi Santoso" / "Pasien: …" (same line only; words must look like names)
+    text = text.replace(/\b(Nama(?:[ \t]+pasien)?|Name|Atas[ \t]+nama)([ \t]*[:\-][ \t]*|[ \t]+)([A-Z][A-Za-z'’.\-]*(?:[ \t]+[A-Z][A-Za-z'’.\-]*){0,4})|\b(Pasien|Patient)([ \t]*:[ \t]*)([A-Z][A-Za-z'’.\-]*(?:[ \t]+[A-Z][A-Za-z'’.\-]*){0,4})/g, function (m, l1, s1, n1, l2, s2, n2) {
+      var lbl = l1 || l2, sep = s1 || s2, name = (n1 || n2).trim();
+      if (/PASIEN|^(?:Tn|Ny|An|Nn|By|Sdr)\b/.test(name) || !/[a-z]/.test(name)) return m;
+      var k = byName[name.toLowerCase()];
+      if (!k) { k = "PASIEN_" + (++n); byName[name.toLowerCase()] = k; map[k] = name; }
+      return lbl + sep + k;
+    });
+    // The same names written elsewhere without a title
+    Object.keys(map).forEach(function (k) {
+      var full = map[k].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      text = text.replace(new RegExp("\\b" + full + "\\b", "g"), k);
+    });
+    // Single name words on their own ("Budi minta pulang"): capitalised, 4+ letters
+    Object.keys(map).forEach(function (k) {
+      map[k].split(/[\s.]+/).filter(function (w) { return /^[A-Z][A-Za-z'’\-]{3,}$/.test(w) && !/^(?:Bapak|Ibu|Anak|Nona)$/.test(w); }).forEach(function (w) {
+        text = text.replace(new RegExp("\\b" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "g"), k);
+      });
+    });
+    // RM, phone and other long numbers (not dates, not lab values)
+    // (lab values like PLT 227000 are left alone: only numbers on a patient line, after RM/MR/HP/telp, or starting with 0)
+    var code = function (num) { var k = byNum[num]; if (!k) { k = "RM_" + (++r); byNum[num] = k; map[k] = num; } return k; };
+    var NUM = /(?<![\d.,])\d{5,13}(?![\d]|[.,]\d)/g;
+    text = text.split("\n").map(function (line) {
+      if (/\/\s*[LP]\s*\/|\b(?:Tn|Ny|An|Nn|By|Sdr)\.?\s+PASIEN_/.test(line)) line = line.replace(NUM, code);
+      line = line.replace(/(\b(?:No\.?\s*)?(?:RM|MR|MRN|CM|NoRM|hp|HP|telp|tlp|WA)\b\s*[:.#]?\s*)(\d[\d\s.-]{3,16}\d)/gi, function (m, pre, n) { return pre + code(n.replace(/\D/g, "")); });
+      return line.replace(/(?<![\d.,])0\d{6,12}(?![\d]|[.,]\d)/g, code);
+    }).join("\n");
+    return { text: text, map: map };
+  }
+  function unmaskDeep(o, map) {
+    if (typeof o === "string") return o.replace(/\b(PASIEN|RM)_\d+\b/g, function (k) { return map[k] != null ? map[k] : k; });
+    if (Array.isArray(o)) return o.map(function (x) { return unmaskDeep(x, map); });
+    if (o && typeof o === "object") { var r = {}; Object.keys(o).forEach(function (k) { r[k] = unmaskDeep(o[k], map); }); return r; }
+    return o;
+  }
+  function chunks(text, max) {
+    var lines = text.split("\n"), out = [], cur = [], len = 0, ward = "";
+    lines.forEach(function (l) {
+      var boundary = /^\s*(📍|_{3,}|-{5,}|\d+\s*[.)]\s|(?:Tn|Ny|An|Nn|By|Sdr)\.?\s)/.test(l) || !l.trim();
+      if (len > max && boundary) { out.push(cur.join("\n")); cur = ward && !/^\s*📍/.test(l) ? ["(continuing) 📍" + ward] : []; len = 0; }
+      if (/^\s*📍/.test(l)) ward = l.replace(/^\s*📍\s*/, "");
+      cur.push(l); len += l.length + 1;
+    });
+    if (cur.join("").trim()) out.push(cur.join("\n"));
+    return out;
+  }
+  var S_ = { type: "string" };
+  var LIST_ = { type: "array", items: S_ };
+  var GROUP_ = { type: "array", items: { type: "object", additionalProperties: false, required: ["by", "items"], properties: { by: S_, items: LIST_ } } };
+  var READ_SPEC = {
+    system: "You turn an Indonesian orthopaedic ward report (any format: WhatsApp messages, SOAP notes, lists, tables, Indonesian/English mix) into structured data. " +
+      "Extract EVERY patient. Names and record numbers were replaced with codes like PASIEN_1 and RM_1 on purpose: copy those codes exactly into 'name' and 'rm' and never guess real names. " +
+      "Use only what is written; use an empty string or empty list when something is missing. Keep the original wording (do not translate) for complaints, findings, assessments and plans. " +
+      "Group assessment and plan by the team or specialist if stated (Sp.OT, Sp.PD, Sp.B, Sp.JP, Sp.An, IGD…; empty 'by' if not stated); each plan line becomes its own item. " +
+      "'ward' is the ward/room group name (e.g. after 📍), 'room' the bed or room if given. title is Tn/Ny/An/Nn/By/Sdr if given. sex is L or P. " +
+      "Dates as YYYY-MM-DD. Lab items: one per test, value exactly as written (number only when numeric).",
+    schema: { type: "object", additionalProperties: false, required: ["patients"], properties: { patients: { type: "array", items: {
+      type: "object", additionalProperties: false,
+      required: ["name", "title", "sex", "age", "rm", "ward", "room", "S", "history", "pmh", "meds", "allergy", "surgery_history", "moi", "vitals", "local", "imaging", "labs", "assessment", "plan"],
+      properties: {
+        name: S_, title: S_, sex: S_, age: S_, rm: S_, ward: S_, room: S_, S: S_, history: S_, pmh: S_, meds: S_, allergy: S_, surgery_history: S_, moi: S_,
+        vitals: { type: "object", additionalProperties: false, required: ["ku", "gcs", "td", "hr", "rr", "temp", "spo2"], properties: { ku: S_, gcs: S_, td: S_, hr: S_, rr: S_, temp: S_, spo2: S_ } },
+        local: { type: "array", items: { type: "object", additionalProperties: false, required: ["title", "text"], properties: { title: S_, text: S_ } } },
+        imaging: { type: "array", items: { type: "object", additionalProperties: false, required: ["title", "date", "findings"], properties: { title: S_, date: S_, findings: LIST_ } } },
+        labs: { type: "array", items: { type: "object", additionalProperties: false, required: ["date", "items"], properties: { date: S_, items: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "value", "unit"], properties: { name: S_, value: S_, unit: S_ } } } } } },
+        assessment: GROUP_, plan: GROUP_
+      } } } } }
+  };
+  function num(s) { var v = parseFloat(String(s || "").replace(",", ".")); return isFinite(v) ? v : undefined; }
+  function fromAI(x) {
+    var v = x.vitals || {}, td = /(\d{2,3})\s*\/\s*(\d{2,3})/.exec(v.td || ""), title = String(x.title || "").replace(/\.?$/, "");
+    var vit = { sys: td ? +td[1] : undefined, dia: td ? +td[2] : undefined, hr: num(v.hr), rr: num(v.rr), temp: num(v.temp), spo2: num(v.spo2), gcs: String(v.gcs || "").replace(/\s+/g, "") || undefined, ku: v.ku || undefined };
+    Object.keys(vit).forEach(function (k) { if (vit[k] === undefined) delete vit[k]; });
+    var group = function (g) { return (g || []).map(function (a) { return { by: String(a.by || "").replace(/\s+/g, ""), items: (a.items || []).map(String).filter(Boolean) }; }).filter(function (a) { return a.items.length; }); };
+    return {
+      ward: String(x.ward || "").trim() || String(x.room || "").split(/\s+kamar|\s*\//i)[0].trim(),
+      h: { title: title ? title + "." : "", name: String(x.name || "").trim(), sex: String(x.sex || "").toUpperCase().slice(0, 1), age: String(x.age || ""), mrn: String(x.rm || "").replace(/\D/g, ""), room: String(x.room || "") },
+      day: {
+        S: x.S || "", RPS: x.history || "", RPD: x.pmh || "", RPO: x.meds || "", allergy: x.allergy || "", surgHx: x.surgery_history || "", O: "", general: [], other: [], moi: x.moi || "",
+        local: (x.local || []).map(function (l) { return { title: l.title || "", lines: String(l.text || "").split(/\n|;\s*/).filter(Boolean) }; }),
+        imaging: (x.imaging || []).map(function (i) { return { title: i.title || "Imaging", date: /^\d{4}-\d\d-\d\d$/.test(i.date) ? i.date : isoFrom(i.date), lines: (i.findings || []).map(String) }; }),
+        labs: (x.labs || []).map(function (l) { return { date: /^\d{4}-\d\d-\d\d$/.test(l.date) ? l.date : isoFrom(l.date), items: (l.items || []).map(function (i) { var val = num(i.value); return { k: i.name, v: val === undefined ? null : val, u: i.unit || (val === undefined ? String(i.value || "") : "") }; }) }; }).filter(function (l) { return l.items.length; }),
+        A: group(x.assessment), P: group(x.plan), vitals: vit
+      }
+    };
+  }
+  function aiRead(text, date, progress) {
+    var m = mask(cleanText(text)), parts = chunks(m.text, 7000), out = [];
+    var year = (date || today()).slice(0, 4);
+    return parts.reduce(function (p, part, i) {
+      return p.then(function () {
+        if (progress) progress(i + 1, parts.length);
+        var user = "Report date: " + date + " (year " + year + " if a date has no year).\n\nWard report" + (parts.length > 1 ? " (part " + (i + 1) + " of " + parts.length + ")" : "") + ":\n<<<\n" + part + "\n>>>";
+        return OrthoLensAI.call(user, null, READ_SPEC).then(function (r) {
+          var d = JSON.parse(String(r.json).match(/\{[\s\S]*\}/)[0]);
+          (d.patients || []).forEach(function (x) { out.push(fromAI(unmaskDeep(x, m.map))); });
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      return out.filter(function (x) { return x.h.name || x.h.mrn; });
+    });
+  }
+  function looksLikeReport(t) {
+    var lines = t.split(/\n|\u2028/).filter(function (l) { return l.trim(); }).length;
+    return /📍/.test(t) || (lines >= 4 && t.length > 200) || t.length > 600 || (/\/\s*[LP]\s*\//.test(t) && lines >= 2);
+  }
+  // Built-in reader first (instant, nothing leaves the phone); the AI reads anything it can't.
+  function smartImport(text, date, forceAI) {
+    date = date || today();
+    var local = forceAI ? [] : parseReport(text);
+    if (local.length) { var r = importParsed(local, date); r.how = "built-in reader"; return Promise.resolve(r); }
+    if (!window.OrthoLensAI || !OrthoLensAI.ready()) return Promise.resolve({ n: 0, noAI: true });
+    ui.reading = "✨ Reading the report with AI…"; render();
+    return aiRead(text, date, function (i, n) { ui.reading = "✨ Reading the report with AI" + (n > 1 ? " (part " + i + " of " + n + ")" : "") + "…"; render(); })
+      .then(function (parsed) { var r2 = importParsed(parsed, date); r2.how = "AI"; return r2; })
+      .catch(function (e) { return { n: 0, err: e.message }; })
+      .then(function (r3) { ui.reading = ""; return r3; });
+  }
+  function diag(text) {
+    var t = String(text || ""), lines = t.split("\n");
+    var show = function (l) { return esc(l.slice(0, 70)).replace(/[^\x20-\x7e\u00a0-\u024f📍•]/g, function (c) { return "⟨U+" + c.codePointAt(0).toString(16).toUpperCase() + "⟩"; }); };
+    return '<details class="wdiag" open><summary>What OrthoLens received (screenshot this if it keeps failing)</summary>' +
+      '<div>Version ' + esc(chrome.runtime.getManifest().version) + ' · ' + t.length + ' characters · ' + lines.length + ' lines · AI ' + (window.OrthoLensAI && OrthoLensAI.ready() ? "ready" : "not set up") + '</div>' +
+      '<pre>' + lines.filter(function (l) { return l.trim(); }).slice(0, 5).map(show).join("\n") + '</pre></details>';
+  }
+  function afterImport(r, text) {
+    if (r.n) {
+      ui.paste = false; ui.diag = ""; render();
+      return toast("Imported " + r.n + " patient" + (r.n === 1 ? "" : "s") + " (" + r.how + "): " + r.added + " new, " + r.updated + " updated");
+    }
+    ui.paste = true; ui.pasteText = text; ui.diag = diag(text); render();
+    toast(r.noAI ? "Couldn't read this format. Set up an AI key (⚙ Settings) so the AI can read any format." : r.err ? "AI couldn't read it: " + r.err : "No patients found in this text.");
   }
 
   /* ================= De-identified context for the AI ================= */
@@ -426,18 +575,21 @@
     var h = '<div class="wtop"><div><b>🛏 Ward</b> <span class="muted">' + all.length + ' patient' + (all.length === 1 ? '' : 's') + (all.length ? ' · ' + Object.keys(wards).length + ' ward' + (Object.keys(wards).length === 1 ? '' : 's') + ' · ' + preop + ' pre-op · ' + flagged + ' flagged' : '') +
       (meta.lastImport ? ' · report ' + esc(fmtDate(meta.lastImport)) : '') + '</span></div>' +
       '<button class="primary" data-wpaste="1" title="Paste today\'s ward report">📋 Paste report</button></div>';
-    if (ui.paste || !all.length && !Object.keys(W.patients).length) {
+    if (ui.paste || ui.reading || !all.length && !Object.keys(W.patients).length) {
       h += '<div class="wpaste"><p class="muted">Copy the morning report from WhatsApp (long-press → Copy) and paste it here. Patients are split by 📍 ward and matched by RM number, so each day updates the same patients.</p>' +
-        '<textarea id="wdText" rows="7" placeholder="Izin mengirimkan kajian pagi ini dokter&#10;📍Ward A : 1 Pasien&#10;1. Tn. Name/L/45 Tahun/RM/Ward A&#10;S/ …"></textarea>' +
+        (ui.reading ? '<div class="wans muted">' + esc(ui.reading) + '</div>' : '') +
+        '<textarea id="wdText" rows="7" placeholder="Izin mengirimkan kajian pagi ini dokter&#10;📍Ward A : 1 Pasien&#10;1. Tn. Name/L/45 Tahun/RM/Ward A&#10;S/ …">' + esc(ui.pasteText || "") + '</textarea>' +
         '<div class="row"><button data-wclip="1">📥 Paste from clipboard</button><label class="wdate">Report date <input type="date" id="wdDate" value="' + today() + '"></label></div>' +
-        '<div class="row"><button class="primary" data-wimport="1">Import</button>' + (all.length ? '<button data-wcancel="1">Cancel</button>' : '') + '</div>' +
+        '<div class="row"><button class="primary" data-wimport="1"' + (ui.reading ? " disabled" : "") + '>Import</button><button data-wimportai="1"' + (ui.reading ? " disabled" : "") + '>✨ Read with AI</button>' + (all.length ? '<button data-wcancel="1">Cancel</button>' : '') + '</div>' +
+        (ui.diag || '') +
+        '<p class="muted tiny">Any format works: if the built-in reader finds no patients, the AI reads it. Before that, names after Tn./Ny./An. and RM/phone numbers are replaced with codes on this device.</p>' +
         '<p class="muted tiny">🔒 Patient data stays on this device. It is not in backups or cloud sync unless you switch sync on below.</p></div>';
     }
     if (missing.length) h += '<div class="wmissing">Not in the latest report: ' + missing.map(function (p) { return '<b>' + esc(shortName(p)) + '</b> <button data-wdcid="' + esc(p.id) + '">Discharged</button> <button data-wkeep="' + esc(p.id) + '">Keep</button>'; }).join(" · ") + '</div>';
-    if (all.length) {
-      h += '<div class="wai"><form id="wdAsk" class="wask"><input id="wdQ" type="text" placeholder="Ask about your ward… e.g. who is ready for surgery?" enterkeyhint="go" autocorrect="off"><button class="primary" type="submit">Ask</button></form>' +
-        '<div class="chips wchips">' + CHIPS.map(function (c, i) { return '<button class="chip" data-wchip="' + i + '">' + c[0] + '</button>'; }).join("") +
-        '</div><p class="muted tiny"><label class="wlang"><input type="checkbox" id="wdLang"' + (meta.lang === "id" ? " checked" : "") + '> 🇮🇩 Jawab Bahasa Indonesia</label> 🔒 Names and RM numbers are replaced with P1, P2… before anything goes to the AI.</p>';
+    h += '<div class="wai"><form id="wdAsk" class="wask"><textarea id="wdQ" rows="1" placeholder="Paste a report (any format) or ask about your ward…" autocorrect="off"></textarea><button class="primary" type="submit">Go</button></form>' +
+        (all.length ? '<div class="chips wchips">' + CHIPS.map(function (c, i) { return '<button class="chip" data-wchip="' + i + '">' + c[0] + '</button>'; }).join("") + '</div>' : '') +
+        '<p class="muted tiny"><label class="wlang"><input type="checkbox" id="wdLang"' + (meta.lang === "id" ? " checked" : "") + '> 🇮🇩 Jawab Bahasa Indonesia</label> 🔒 Names and RM numbers are replaced with P1, P2… before anything goes to the AI.</p>';
+      if (ui.reading && !ui.paste) h += '<div class="wans muted">' + esc(ui.reading) + '</div>';
       if (ui.busy) h += '<div class="wans muted">✨ Thinking about ' + all.length + ' patients…</div>';
       else if (ui.ai && ui.ai.err) h += '<div class="wans bad">' + esc(ui.ai.err) + '</div>';
       else if (ui.ai && ui.ai.answer != null) {
@@ -446,6 +598,7 @@
           '<div class="row"><button data-wcopy="1">📋 Copy (with codes)</button><button data-wcopyn="1">📋 Copy with names</button><button data-wclear="1">✕</button></div></div>';
       }
       h += '</div>';
+    if (all.length) {
       h += '<div class="chips wfilters">' + [["all", "All"], ["preop", "🔪 Pre-op"], ["postop", "Post-op"], ["flags", "🚩 Flags"], ["todo", "☐ To do"], ["discharged", "🏠 Discharged"]].map(function (x) {
         return '<button class="chip' + (meta.filter === x[0] ? " on" : "") + '" data-wfilter="' + x[0] + '">' + x[1] + '</button>';
       }).join("") + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
@@ -475,12 +628,12 @@
       navigator.clipboard.readText().then(function (txt) { $("#wdText", root).value = txt; }, function () { toast("Long-press the box and choose Paste"); });
       return;
     }
-    if (t.dataset.wimport) {
+    if (t.dataset.wimport || t.dataset.wimportai) {
       var txt = $("#wdText", root).value, date = $("#wdDate", root).value || today();
-      var r = importReport(txt, date);
-      if (!r.n) return toast("No patients found. Each patient needs a line like “1. Tn. Name/L/59 Tahun/RM/Ward”.");
-      ui.paste = false; render();
-      return toast("Imported " + r.n + " patient" + (r.n === 1 ? "" : "s") + ": " + r.added + " new, " + r.updated + " updated");
+      if (!txt.trim()) return toast("Paste the report first");
+      ui.pasteText = txt;
+      smartImport(txt, date, !!t.dataset.wimportai).then(function (r) { afterImport(r, txt); });
+      return;
     }
     if (t.dataset.wfilter) { meta.filter = t.dataset.wfilter; saveMeta(); return render(); }
     if (t.dataset.wchip) { var c = CHIPS[+t.dataset.wchip]; return askAI(c[1]); }
@@ -535,7 +688,18 @@
     root.addEventListener("click", onClick);
     root.addEventListener("change", onChange);
     root.addEventListener("keydown", onKey);
-    root.addEventListener("submit", function (e) { if (e.target.id === "wdAsk") { e.preventDefault(); var q = $("#wdQ", root).value.trim(); if (q) askAI(q); } });
+    root.addEventListener("submit", function (e) {
+      if (e.target.id !== "wdAsk") return;
+      e.preventDefault();
+      var q = $("#wdQ", root).value.trim(); if (!q) return;
+      if (looksLikeReport(q)) { ui.pasteText = q; smartImport(q, today()).then(function (r) { afterImport(r, q); }); }
+      else askAI(q);
+    });
+    // The box grows as you paste or type; Enter sends a short question, Shift+Enter adds a line.
+    root.addEventListener("input", function (e) { if (e.target.id === "wdQ") { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 220) + "px"; } });
+    root.addEventListener("keydown", function (e) {
+      if (e.target.id === "wdQ" && e.key === "Enter" && !e.shiftKey && !looksLikeReport(e.target.value)) { e.preventDefault(); $("#wdAsk", root).requestSubmit(); }
+    });
     load(render);
     window.addEventListener("ortholens-synced", function () { load(render); });
   }
@@ -545,6 +709,8 @@
     // From the ✨ bar: "ward: who is ready for surgery?"
     ask: function (q) { q = String(q || "").replace(/^\s*(ward|bangsal|pasien|inpatients?|rawat\s*inap)\s*[:\-–]?\s*/i, "").trim(); if (q) askAI(q); else render(); },
     importText: function (txt, date) { var r = importReport(txt, date || today()); render(); return r; },
+    smartImport: function (txt, date, ai) { return smartImport(txt, date, ai).then(function (r) { afterImport(r, txt); return r; }); },
+    _mask: mask,
     summary: function () { var a = active(); return { n: a.length, preop: a.filter(function (p) { return surgical(p).plan; }).length, flags: a.filter(function (p) { return flagsFor(p).length; }).length, last: meta.lastImport }; },
     _parse: parseReport, _deid: function () { return deidentify(active()); }, _flags: function (id) { return flagsFor(W.patients[id]); }, _surg: function (id) { return surgical(W.patients[id]); }, _all: function () { return W.patients; }
   };

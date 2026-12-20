@@ -1,5 +1,5 @@
 /* OrthoLens phone app: keeps the app's own files offline. AI requests and other sites are never cached. */
-var CACHE = "ortholens-2.6.1";
+var CACHE = "ortholens-2.7.0";
 var FILES = [
  "./",
  "ai.js",
@@ -53,7 +53,11 @@ self.addEventListener("activate", function (e) {
 self.addEventListener("fetch", function (e) {
   var req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then(function (hit) {
-    return hit || fetch(req);
+  // Network first: a new version shows on the next open. The saved copy is used only offline.
+  e.respondWith(fetch(req, { cache: "no-cache" }).then(function (res) {
+    if (res && res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req, copy); }); }
+    return res;
+  }).catch(function () {
+    return caches.match(req, { ignoreSearch: true });
   }));
 });
