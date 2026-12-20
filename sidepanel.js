@@ -40,6 +40,7 @@
     var g = GROUP[name] || name;
     if (SUBS[g]) lastSub[g] = name;
     $$("nav button").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === g); });
+    document.documentElement.dataset.tab = g;
     $$(".tab").forEach(function (s) { s.classList.toggle("on", s.id === name); });
     var sub = $("#subnav");
     if (SUBS[g]) {
@@ -558,17 +559,81 @@
 
   function setupCaseForm() {
     form.elements.category.innerHTML = ORTHOLENS_CASE_CATS.map(function (c) { return "<option>" + esc(c) + "</option>"; }).join("");
-    $("#cptList").innerHTML = ORTHOLENS_CPT.map(function (x) { return '<option value="' + esc(x[1] + " — " + x[0]) + '"></option>'; }).join("");
-    $("#cptCodes").innerHTML = ORTHOLENS_CPT.map(function (x) { return '<option value="' + x[0] + '">' + esc(x[1]) + "</option>"; }).join("");
     form.elements.date.value = localDate();
   }
 
-  form.elements.procedure.addEventListener("input", function (e) {
-    var m = /^(.*) — (\d{5})$/.exec(e.target.value);
-    if (!m || !cptByCode[m[2]]) return;
-    e.target.value = m[1];
-    form.elements.cpt.value = m[2];
-    form.elements.category.value = cptByCode[m[2]][2];
+  /* Suggestion dropdown under a field (Safari only shows <datalist> in the keyboard bar).
+   * Words match in any order; tap or ↑/↓ + Enter to pick. */
+  function suggest(input, find, pick) {
+    var wrap = document.createElement("div"); wrap.className = "sugg"; wrap.hidden = true; wrap.setAttribute("role", "listbox");
+    input.parentNode.insertBefore(wrap, input.nextSibling);
+    var items = [], at = -1;
+    function close() { wrap.hidden = true; items = []; at = -1; input.setAttribute("aria-expanded", "false"); }
+    function draw() {
+      wrap.innerHTML = items.map(function (it, i) {
+        return '<button type="button" role="option" data-i="' + i + '"' + (i === at ? ' class="on"' : '') + '><span>' + esc(it.label) + '</span>' +
+          (it.sub ? '<small>' + esc(it.sub) + '</small>' : '') + '</button>';
+      }).join("");
+      wrap.hidden = !items.length; input.setAttribute("aria-expanded", items.length ? "true" : "false");
+    }
+    function update() { items = find(input.value.trim()); at = -1; draw(); }
+    input.addEventListener("input", update);
+    input.addEventListener("focus", function () {
+      if (input.value.trim()) update();
+      // iPhone: lift the field under the ✨ bar so the list isn't hidden by the keyboard.
+      if (window.OrthoLensPhone) setTimeout(function () {
+        var head = document.querySelector("header"), y = input.getBoundingClientRect().top + window.scrollY - (head ? head.offsetHeight : 0) - 28;
+        if (y > window.scrollY + 4) window.scrollTo({ top: y, behavior: "smooth" });
+      }, 250);
+    });
+    input.addEventListener("blur", function () { setTimeout(close, 150); });
+    input.addEventListener("keydown", function (e) {
+      if (wrap.hidden) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; draw(); }
+      else if (e.key === "Enter" && at >= 0) { e.preventDefault(); pick(items[at]); close(); }
+      else if (e.key === "Escape") close();
+    });
+    // pointerdown keeps the field focused so the tap isn't lost when the keyboard closes.
+    wrap.addEventListener("pointerdown", function (e) { e.preventDefault(); });
+    wrap.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-i]"); if (!b) return;
+      pick(items[+b.dataset.i]); close();
+    });
+  }
+  function words(q) { return q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); }
+  function matches(text, ws) { text = " " + text.toLowerCase().replace(/[^a-z0-9]+/g, " "); return ws.every(function (w) { return text.indexOf(" " + w) !== -1; }); }
+  function fillFromCpt(code) {
+    var x = cptByCode[code]; if (!x) return;
+    form.elements.cpt.value = code;
+    form.elements.category.value = x[2];
+  }
+  suggest(form.elements.procedure, function (q) {
+    var ws = words(q); if (!ws.length) return [];
+    var out = [], seen = {};
+    // Your own past procedures first (newest first).
+    S.cases.slice().reverse().forEach(function (c) {
+      var p = String(c.procedure || "").trim(), k = p.toLowerCase();
+      if (!p || seen[k] || out.length >= 3 || !matches(p + " " + (c.cpt || ""), ws)) return;
+      seen[k] = 1; out.push({ label: p, sub: "🕘 logged before" + (c.cpt ? " · " + c.cpt : ""), proc: p, cpt: c.cpt, cat: c.category });
+    });
+    ORTHOLENS_CPT.forEach(function (x) {
+      if (out.length >= 8 || seen[x[1].toLowerCase()] || !matches(x[1] + " " + x[0], ws)) return;
+      out.push({ label: x[1], sub: x[0] + " · " + x[2], proc: x[1], cpt: x[0] });
+    });
+    return out;
+  }, function (it) {
+    form.elements.procedure.value = it.proc;
+    if (it.cpt && cptByCode[it.cpt]) fillFromCpt(it.cpt);
+    else { if (it.cpt) form.elements.cpt.value = it.cpt; if (it.cat) form.elements.category.value = it.cat; }
+  });
+  suggest(form.elements.cpt, function (q) {
+    if (!q) return [];
+    var ws = words(q);
+    return ORTHOLENS_CPT.filter(function (x) { return x[0].indexOf(q) === 0 || (!/^\d+$/.test(q) && matches(x[1], ws)); }).slice(0, 8)
+      .map(function (x) { return { label: x[0] + " — " + x[1], sub: x[2], code: x[0], proc: x[1] }; });
+  }, function (it) {
+    fillFromCpt(it.code);
+    if (!form.elements.procedure.value.trim()) form.elements.procedure.value = it.proc;
   });
   form.elements.cpt.addEventListener("input", function (e) {
     var x = cptByCode[e.target.value.trim()];

@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.3.0";</script>
+  <script>window.ORTHOLENS_VERSION = "2.4.0";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens</title>
@@ -23,16 +23,16 @@
     <div class="brand"><img src="icons/icon48.png" alt=""> <span><span class="o">Ortho</span><span class="l">Lens</span></span><small>ORTHOPEDIC REFERENCE</small></div>
     <form id="askForm" class="askbar" autocomplete="off">
       <span class="askico">✨</span>
-      <input id="askInput" type="text" placeholder="Ask: 10 questions from Apley about osteomyelitis" aria-label="Ask OrthoLens AI">
+      <input id="askInput" type="text" enterkeyhint="go" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Ask: 10 questions from Apley about osteomyelitis" aria-label="Ask OrthoLens AI">
       <button type="submit" title="Go (Enter)">Go</button>
     </form>
     <div id="askHint" class="askhint" hidden></div>
     <nav>
-      <button data-tab="today">🏠 Today</button>
-      <button data-tab="ref" class="on">📖 Reference</button>
-      <button data-tab="study">🎯 Study</button>
-      <button data-tab="log">🗂 Cases</button>
-      <button data-tab="set">⚙</button>
+      <button data-tab="today"><i>🏠</i> <span>Today</span></button>
+      <button data-tab="ref" class="on"><i>📖</i> <span>Reference</span></button>
+      <button data-tab="study"><i>🎯</i> <span>Study</span></button>
+      <button data-tab="log"><i>🗂</i> <span>Cases</span></button>
+      <button data-tab="set" title="Settings"><i>⚙</i> <span class="setlbl">Settings</span></button>
     </nav>
   </header>
 
@@ -75,10 +75,10 @@
 
     <!-- Case log -->
     <section id="log" class="tab">
-      <div class="warn">Don't enter patient identifiers (names, MRN, DOB). Entries are stored only on this device.</div>
+      <div class="warn">Don't enter patient identifiers (names, MRN, DOB). Entries stay on your devices (and in your private sync repository if cloud sync is on).</div>
       <form id="logForm" class="grid" autocomplete="off">
-        <label class="full">Procedure <input name="procedure" list="cptList" required placeholder="Start typing: IMN tibia, TKA, ACL…"></label>
-        <label>CPT <input name="cpt" list="cptCodes" placeholder="e.g. 27759" inputmode="numeric"></label>
+        <label class="full">Procedure <input name="procedure" required placeholder="Start typing: IMN tibia, TKA, ACL…" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
+        <label>CPT <input name="cpt" placeholder="e.g. 27759" inputmode="numeric" enterkeyhint="next" role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
         <label>Category <select name="category"></select></label>
         <label>Date <input name="date" type="date" required></label>
         <label>Role
@@ -91,8 +91,6 @@
         <button class="primary" type="submit">Add case</button>
         <button type="button" id="logRepeat">Repeat last case</button>
       </form>
-      <datalist id="cptList"></datalist>
-      <datalist id="cptCodes"></datalist>
       <p class="muted tiny">CPT suggestions are a convenience list: confirm codes with the current CPT book or your coder.</p>
 
       <details id="logSummary" class="panel">
