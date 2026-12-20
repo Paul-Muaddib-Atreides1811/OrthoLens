@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="OrthoLens">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script>window.ORTHOLENS_VERSION = "2.3.0";</script>
+  <script src="chrome-shim.js"></script>
+  
+  <title>OrthoLens</title>
+  <link rel="stylesheet" href="sidepanel.css">
+  <link rel="stylesheet" href="phone.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="icons/icon48.png" alt=""> <span><span class="o">Ortho</span><span class="l">Lens</span></span><small>ORTHOPEDIC REFERENCE</small></div>
+    <form id="askForm" class="askbar" autocomplete="off">
+      <span class="askico">✨</span>
+      <input id="askInput" type="text" placeholder="Ask: 10 questions from Apley about osteomyelitis" aria-label="Ask OrthoLens AI">
+      <button type="submit" title="Go (Enter)">Go</button>
+    </form>
+    <div id="askHint" class="askhint" hidden></div>
+    <nav>
+      <button data-tab="today">🏠 Today</button>
+      <button data-tab="ref" class="on">📖 Reference</button>
+      <button data-tab="study">🎯 Study</button>
+      <button data-tab="log">🗂 Cases</button>
+      <button data-tab="set">⚙</button>
+    </nav>
+  </header>
+
+  <main>
+    <div id="subnav" class="subnav" hidden></div>
+    <section id="today" class="tab"><div id="todayRoot"></div></section>
+    <!-- Reference -->
+    <section id="ref" class="tab on">
+      <input id="q" type="search" placeholder="Search: schatzker 4, open fracture, AIN…" autocomplete="off">
+      <div id="chips" class="chips"></div>
+      <div id="recent" class="recent"></div>
+      <div id="cards"></div>
+      <div id="bookSearch" class="booksearch"></div>
+    </section>
+
+    <!-- Calculators -->
+    <section id="calc" class="tab">
+      <select id="calcPick" aria-label="Calculator"></select>
+      <div id="calcBody"></div>
+    </section>
+
+    <!-- Quiz -->
+    <section id="quiz" class="tab">
+      <div class="row">
+        <select id="quizDeck" aria-label="Deck"></select>
+        <select id="quizMode" aria-label="Mode">
+          <option value="mixed">Mixed</option>
+          <option value="fwd">Grade → description</option>
+          <option value="rev">Description → grade</option>
+        </select>
+      </div>
+      <div id="quizStats" class="muted"></div>
+      <div id="quizCard" class="qcard"></div>
+      <div id="quizBtns" class="qbtns"></div>
+    </section>
+
+    <section id="mcq" class="tab">
+      <div id="mcqRoot"></div>
+    </section>
+
+    <!-- Case log -->
+    <section id="log" class="tab">
+      <div class="warn">Don't enter patient identifiers (names, MRN, DOB). Entries are stored only on this device.</div>
+      <form id="logForm" class="grid" autocomplete="off">
+        <label class="full">Procedure <input name="procedure" list="cptList" required placeholder="Start typing: IMN tibia, TKA, ACL…"></label>
+        <label>CPT <input name="cpt" list="cptCodes" placeholder="e.g. 27759" inputmode="numeric"></label>
+        <label>Category <select name="category"></select></label>
+        <label>Date <input name="date" type="date" required></label>
+        <label>Role
+          <select name="role"><option>Surgeon</option><option>Assistant</option><option>Teaching assistant</option></select>
+        </label>
+        <label>Attending <input name="attending" placeholder="Initials"></label>
+        <label>Rotation <input name="rotation" placeholder="e.g. Trauma"></label>
+        <label class="full">Site <input name="site" placeholder="Hospital"></label>
+        <label class="full">Notes <input name="notes" placeholder="Learning points (no PHI)"></label>
+        <button class="primary" type="submit">Add case</button>
+        <button type="button" id="logRepeat">Repeat last case</button>
+      </form>
+      <datalist id="cptList"></datalist>
+      <datalist id="cptCodes"></datalist>
+      <p class="muted tiny">CPT suggestions are a convenience list: confirm codes with the current CPT book or your coder.</p>
+
+      <details id="logSummary" class="panel">
+        <summary>Summary</summary>
+        <div id="summaryBody"></div>
+      </details>
+
+      <div class="row between">
+        <strong id="logCount">0 cases</strong>
+        <span>
+          <button id="logExport">Export CSV</button>
+          <button id="logClear" class="danger">Clear all</button>
+        </span>
+      </div>
+      <input id="logFilter" type="search" placeholder="Filter cases…" class="mt">
+      <div id="logList"></div>
+    </section>
+
+    <!-- Settings -->
+    <section id="set" class="tab">
+      <h3>📚 My ebooks</h3>
+      <div id="libBox"></div>
+
+      <h3>☁️ Cloud sync (laptop ⇄ iPhone)</h3>
+      <div id="cloudBox"></div>
+
+      <h3>Display</h3>
+      <div class="row textsize">Text size
+        <button data-zoom="0.92">S</button><button data-zoom="1">M</button><button data-zoom="1.12">L</button><button data-zoom="1.25">XL</button>
+        <button class="link ext-only" id="showKeys">⌨ Keyboard shortcuts</button>
+      </div>
+
+      <div class="ext-only">
+      <h3>Highlight popup</h3>
+      <label class="opt"><input type="radio" name="popupMode" value="all"> On for all sites</label>
+      <label class="opt"><input type="radio" name="popupMode" value="allow"> Only on the sites listed below</label>
+      <label class="opt"><input type="radio" name="popupMode" value="off"> Off (right-click menu only)</label>
+      <label class="stack">Allowed sites (one per line, e.g. <code>pubmed.ncbi.nlm.nih.gov</code> or <code>myhospital.org</code>)
+        <textarea id="allowSites" rows="3" spellcheck="false"></textarea></label>
+      <label class="stack">Never show on (one per line)
+        <textarea id="blockSites" rows="3" spellcheck="false"></textarea></label>
+      <p class="muted">Right-click selected text and choose <em>Look up in OrthoLens</em>, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> to open this panel. Change the shortcut at <code>chrome://extensions/shortcuts</code>.</p>
+      </div>
+
+      <h3>Backup</h3>
+      <p class="muted">Export or restore your pearls, favorites, verifications, quiz progress and case log as a JSON file.</p>
+      <div class="row">
+        <button id="backupExport">Export backup</button>
+        <label class="filebtn">Import backup <input id="backupImport" type="file" accept="application/json,.json"></label>
+      </div>
+
+      <h3>About</h3>
+      <p class="muted">OrthoLens is an educational quick reference. It doesn't replace clinical judgment, primary sources or your institution's protocols. Each card lists its source; use <em>Mark as verified</em> once you've checked a card yourself. Your data and ebooks stay in this browser. The only network requests are the AI requests you start, which go to Anthropic or Google with your own key.</p>
+      <p class="muted" id="version"></p>
+    </section>
+  </main>
+  <div id="toast" role="status"></div>
+
+  <script src="cards.js"></script>
+  <script src="cards2.js"></script>
+  <script src="books.js"></script>
+  <script src="lens.js"></script>
+  <script src="diagrams.js"></script>
+  <script src="calcs.js"></script>
+  <script src="cpt.js"></script>
+  <script src="mcq-bank.js"></script>
+  <script src="mcq-bank2.js"></script>
+  <script src="ai.js"></script>
+  <script src="mcq.js"></script>
+  <script type="module" src="ebook.js"></script>
+  <script src="sidepanel.js"></script>
+  <script src="library.js"></script>
+  <script src="today.js"></script>
+  <script src="sync.js"></script>
+</body>
+</html>
