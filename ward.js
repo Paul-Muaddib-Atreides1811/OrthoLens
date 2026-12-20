@@ -221,6 +221,8 @@
     return { plan: planTxt, post: !!post && !pro, opDate: date ? isoFrom(date) : "" };
   }
   // Quick actions (one patient or several), each with an undo.
+  // Post-operative day: operated on the 19th → POD 0 on the 19th, POD 1 on the 20th.
+  function pod(d) { return Math.max(0, daysBetween(d, today())); }
   function snap(p) { return { id: p.id, status: p.status, dischargedAt: p.dischargedAt, missing: p.missing, opDone: p.opDone, opWhat: p.opWhat, logged: p.logged, done: p.todos.map(function (t) { return t.done; }) }; }
   function markOp(list) {
     var undo = list.map(snap), d = today();
@@ -230,7 +232,7 @@
       p.todos.forEach(function (t) { if (/^\s*pro\b/i.test(t.text)) { t.done = true; ui.keep[p.id + ":" + t.k] = 1; } });
       p.t = Date.now();
     });
-    save(); setUndo("✅ " + (list.length === 1 ? shortName(list[0]) : list.length + " pasien") + " sudah op → masuk Post-op. Tetap di daftar sampai ditekan 🏠 Pulang.", undo);
+    save(); setUndo("✅ " + (list.length === 1 ? shortName(list[0]) : list.length + " pasien") + " sudah op → masuk Post-op. Tetap di daftar sampai ditekan 🏠 Pulang. Operasi bukan hari ini? Ketuk tanda POD untuk ganti tanggal.", undo);
     var toLog = list.filter(function (p) { return !p.logged; });
     if (toLog.length && window.OrthoLensCaseAdd) ui.logSheet = { ids: toLog.map(function (p) { return p.id; }), date: d };
   }
@@ -252,12 +254,14 @@
     return '<div class="overlay wlsheet" data-wlclose="1"><div class="wlbox" role="dialog" aria-label="Catat ke log kasus">' +
       '<h3>📝 Catat ke log kasus?</h3>' + rows +
       '<div class="wlmeta"><label class="stack">Peran<select id="wlRole">' + roles.map(function (r) { return '<option' + (r === last ? " selected" : "") + '>' + esc(r) + '</option>'; }).join("") + '</select></label>' +
-      '<label class="stack">Tanggal<input type="date" id="wlDate" value="' + esc(L.date) + '"></label></div>' +
+      '<label class="stack">Tanggal operasi<input type="date" id="wlDate" max="' + today() + '" value="' + esc(L.date) + '"></label></div>' +
       '<div class="row"><button class="primary" data-wlsave="1">Simpan ke log</button><button data-wlclose="1">Nanti saja</button></div></div></div>';
   }
   function saveLogSheet() {
     var L = ui.logSheet, box = root.querySelector(".wlbox"); if (!L || !box) return;
     var role = $("#wlRole", box).value, date = $("#wlDate", box).value || today(), out = [], done = [];
+    if (date > today()) date = today();
+    L.ids.forEach(function (id) { var q = W.patients[id]; if (q && q.opDone && q.opDone !== date) { q.opDone = date; q.t = Date.now(); } });
     L.ids.forEach(function (id, i) {
       var p = W.patients[id], inc = box.querySelector('[data-wlinc="' + i + '"]'); if (!p || !inc || !inc.checked) return;
       var dx = box.querySelector('[data-wldx="' + i + '"]').value.trim(), tx = box.querySelector('[data-wltx="' + i + '"]').value.trim();
@@ -606,7 +610,7 @@
     function clean(s) { s = String(s || ""); scrub.forEach(function (r) { s = s.replace(r[0], r[1]); }); return s; }
     var text = list.map(function (p, i) {
       var tok = "P" + (i + 1), D = latest(p), d = D.day, s = surgical(p), L = lastLab(p), v = d.vitals || {};
-      var lines = [tok + " | " + (p.sex || "?") + " " + (p.age || "") + " | ward " + (p.ward || "?") + (p.room ? " (" + p.room.replace(/\d{5,}/g, "") + ")" : "") + " | in list since " + p.first + " | latest report " + D.date + (p.missing ? " | NOT in latest report" : "")];
+      var lines = [tok + " | " + (p.sex || "?") + " " + (p.age || "") + " | ward " + (p.ward || "?") + (p.room ? " (" + p.room.replace(/\d{5,}/g, "") + ")" : "") + " | in list since " + p.first + " | latest report " + D.date + (p.missing ? " | NOT in latest report" : "") + (p.opDone ? " | operated " + p.opDone + (p.opWhat ? " (" + p.opWhat + ")" : "") + ", today is POD " + pod(p.opDone) : "")];
       if (d.S) lines.push("S: " + d.S.replace(/\s+/g, " "));
       if (d.RPS) lines.push("History: " + d.RPS.replace(/\s+/g, " ").slice(0, 600));
       if (d.RPD) lines.push("PMH: " + d.RPD.replace(/\s+/g, " "));
@@ -725,7 +729,7 @@
       '<div class="whead"' + (ui.select ? '' : ' data-wtoggle="' + esc(p.id) + '"') + '>' + sel + '<div class="wname"><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, String(p.age || "").replace(/\s*tahun|\s*th\.?$/i, " th")].filter(Boolean).join(" · ")) + '</small>' +
       '<div class="wsub">' + esc(p.room || p.ward || "") + (p.mrn ? ' · RM ' + esc(p.mrn) : '') + ' · day ' + (daysBetween(p.first, today()) + 1) + '</div></div>' +
       '<span class="wcount' + (nTask ? "" : " ok") + '">' + (nTask ? nTask + '<small> to do</small>' : '✓') + '</span></div>';
-    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (p.logged ? '<span class="wtag logged">📝 di log</span>' : '') + (imgsOf(p.id).length ? '<button class="wtag wimgtag" data-wtoggle="' + esc(p.id) + '">📷 ' + imgsOf(p.id).length + '</button>' : '') + (s.post ? '<span class="wtag post">' + (s.done ? '✅ Post-op H+' + daysBetween(s.done, today()) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') : 'post-op') + '</span>' : '') +
+    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (p.logged ? '<span class="wtag logged">📝 di log</span>' : '') + (imgsOf(p.id).length ? '<button class="wtag wimgtag" data-wtoggle="' + esc(p.id) + '">📷 ' + imgsOf(p.id).length + '</button>' : '') + (s.post ? (s.done ? '<label class="wtag post wpod" title="Ketuk untuk ganti tanggal operasi">✅ POD ' + pod(s.done) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') + ' <small>📅 ' + esc(fmtDate(s.done)) + '</small><input type="date" class="wopdate" data-wopdate="1" max="' + today() + '" value="' + esc(s.done) + '" aria-label="Tanggal operasi"></label>' : '<span class="wtag post">post-op</span>') : '') +
       (s.opDate ? '<span class="wtag date">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn != null ? (opIn > 0 ? " · in " + opIn + " d" : opIn === 0 ? " · today" : " · " + (-opIn) + " d ago") : "") + '</span>' : '') +
       (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') +
       f.map(function (x, k) { return k < 3 || open ? flagHtml(x) : flagHtml(x).replace('class="wflag', 'class="wflag wx'); }).join("") +
@@ -875,6 +879,7 @@
     }
     if (t.dataset.wundo) { doUndo(); return render(); }
     if (t.dataset.wlsave) return saveLogSheet();
+    if (t.classList && t.classList.contains("wopdate") && t.showPicker) { try { t.showPicker(); } catch (er) { /* iOS opens it natively */ } return; }
     if (t.dataset.wlclose && (t.classList.contains("overlay") ? e.target === t : true)) { ui.logSheet = null; return render(); }
     if ((el = t.closest("[data-wthumb]"))) return openViewer(el.dataset.wpid, el.dataset.wthumb);
     if (t.closest(".wview")) return onViewer(e);
@@ -916,6 +921,13 @@
   function onChange(e) {
     if (e.target.id === "wdImgIn") { var fl = Array.prototype.slice.call(e.target.files || []); if (ui.imgFor && fl.length) addImages(ui.imgFor, fl); return; }
     var t = e.target, card = t.closest(".wcard"), p = card ? W.patients[card.dataset.pid] : null;
+    if (t.dataset.wopdate && p) {
+      var v = t.value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return render();
+      if (v > today()) v = today();
+      setUndo(shortName(p) + ": tanggal operasi " + fmtDate(v) + " (POD " + pod(v) + ")", [snap(p)]);
+      p.opDone = v; p.t = Date.now(); save(); return render();
+    }
     if (t.id === "wdSort") { meta.sort = t.value; saveMeta(); return render(); }
     if (t.id === "wdLang") { meta.lang = t.checked ? "id" : ""; return saveMeta(); }
     if (t.id === "wdRet") { meta.retention = +t.value; return saveMeta(); }
