@@ -478,7 +478,7 @@
       if (p.note) lines.push("Resident note: " + p.note.replace(/\s+/g, " "));
       return lines.join("\n");
     }).join("\n\n");
-    return { text: clean(text), map: map };
+    return { clean: clean,  text: clean(text), map: map };
   }
   var AI_SPEC = {
     system: "You help an orthopaedic surgery resident in Indonesia manage inpatients from the morning ward report. " +
@@ -509,12 +509,14 @@
     var list = active().filter(function (p) { return !onlyId || p.id === onlyId; });
     if (!list.length) { ui.ai = { err: "No patients yet. Paste a ward report first." }; return render(); }
     var ctx = deidentify(list);
-    var user = "Ward data (" + list.length + " patients, de-identified):\n<<<\n" + ctx.text + "\n>>>\n\nResident's request: " + q +
+    // The request itself may contain names or RM numbers too: mask it the same way.
+    var mq = mask(cleanText(q)), qSafe = ctx.clean(mq.text);
+    var user = "Ward data (" + list.length + " patients, de-identified):\n<<<\n" + ctx.text + "\n>>>\n\nResident's request: " + qSafe +
       (meta.lang === "id" ? "\n\nJawab dalam Bahasa Indonesia." : "");
     ui.busy = true; ui.ai = { q: q, map: ctx.map }; render();
     OrthoLensAI.call(user, null, AI_SPEC).then(function (r) {
       var d = JSON.parse(String(r.json).match(/\{[\s\S]*\}/)[0]);
-      ui.ai.answer = d.answer || ""; ui.ai.patients = d.patients || [];
+      ui.ai.answer = unmaskDeep(d.answer || "", mq.map); ui.ai.patients = unmaskDeep(d.patients || [], mq.map);
     }).catch(function (e) { ui.ai.err = "AI request failed: " + e.message; })
       .then(function () { ui.busy = false; render(); var el = $("#wdAns"); if (el) el.scrollIntoView({ block: "nearest" }); });
   }
