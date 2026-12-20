@@ -2,7 +2,7 @@
  * Offline-first: the app opens at once from the copy saved on the phone. A new version downloads in the
  * background as one complete set, and is switched to on the next open (under the intro), so the app
  * never mixes files from two versions. */
-var CACHE = "ortholens-2.19.0";
+var CACHE = "ortholens-2.20.0";
 var FILES = [
  "./",
  "ai.js",
@@ -14,6 +14,7 @@ var FILES = [
  "cpt.js",
  "diagrams.js",
  "ebook.js",
+ "icons.js",
  "icons/apple-touch-icon.png",
  "icons/icon128.png",
  "icons/icon16.png",
