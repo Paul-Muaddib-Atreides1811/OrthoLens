@@ -501,7 +501,7 @@
       if (meta.filter === "preop") return !!s.plan;
       if (meta.filter === "postop") return s.post;
       if (meta.filter === "flags") return flagsFor(p).length > 0;
-      if (meta.filter === "todo") return p.todos.some(function (t) { return !t.done; });
+      if (meta.filter === "todo") return openTasks(p).length > 0;
       return true;
     });
     var wi = function (w) { var i = meta.wardOrder.indexOf(w); return i === -1 ? 99 : i; };
@@ -514,36 +514,60 @@
     return list.sort(sorts[meta.sort] || sorts.ward);
   }
   function flagHtml(f) { return '<span class="wflag ' + f.s + '">' + esc(f.t) + '</span>'; }
+  // Plan lines that are standing orders (IV, drugs, diet, "sesuai DPJP") vs real tasks to tick off.
+  var ORDER_RX = /(\bivfd\b|\binfus|\binj\b|\binj\.|injeksi|\bdrip\b|\btpm\b|\bdiet\b|\d\s*(mg|mcg|gr|g|ml|cc|iu)\b|\b(tab|caps|syr|supp)\b|\bp\.?o\.?\b|bila nyeri|\d\s*[x×]\s*\d|sesuai|lain-?lain|terapi lain|lanjut(kan)? terapi|\bo2\b|oksigen|nasal kanul)/i;
+  var TASK_RX = /(\bpro\b|\bcek\b|periksa|konsul|jawab|foto|x-?ray|\bct\b|\bmri\b|\busg\b|echo|\bekg\b|\blab|kabari|informed|consent|puasa|transfusi|edukasi|observasi|pasang|lepas|ganti|rawat luka|\baff\b|jadwal|\bacc\b|kirim|follow|\bfu\b)/i;
+  function isOrder(t) { return !t.mine && ORDER_RX.test(t.text) && !TASK_RX.test(t.text); }
+  function openTasks(p) { return p.todos.filter(function (t) { return !t.done && !isOrder(t); }); }
+  function triage(p) {
+    var f = flagsFor(p), s = surgical(p), opIn = s.opDate ? daysBetween(today(), s.opDate) : null;
+    if (f.some(function (x) { return x.s === "bad" || x.s === "lab"; })) return "tri-bad";
+    if (f.length) return "tri-warn";
+    if (opIn != null && opIn >= 0 && opIn <= 2) return "tri-op";
+    return "";
+  }
+  function byLabel(by) { return by && !/OT/i.test(by) ? '<em class="wby">' + esc(by) + '</em>' : ""; }
 
   function card(p) {
     var D = latest(p), d = D.day, s = surgical(p), f = flagsFor(p), open = ui.open[p.id], v = d.vitals || {};
-    var dx = otOf(d, "A"), todosOpen = p.todos.filter(function (t) { return !t.done; }).length;
-    var opIn = s.opDate ? daysBetween(today(), s.opDate) : null;
-    var h = '<div class="wcard' + (p.missing ? " missing" : "") + '" data-pid="' + esc(p.id) + '">' +
-      '<div class="whead" data-wtoggle="' + esc(p.id) + '"><div><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, p.age].filter(Boolean).join(" · ")) + '</small>' +
+    var dx = otOf(d, "A"), tasks = [], orders = [], done = 0;
+    p.todos.forEach(function (t, i) { if (isOrder(t)) orders.push([t, i]); else if (t.done && !(ui.keep && ui.keep[p.id + ":" + t.k])) done++; else tasks.push([t, i]); });
+    tasks.sort(function (a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }); // your own to-dos first
+    var opIn = s.opDate ? daysBetween(today(), s.opDate) : null, nTask = tasks.filter(function (x) { return !x[0].done; }).length;
+    var h = '<div class="wcard ' + triage(p) + (p.missing ? " missing" : "") + (open ? " open" : "") + '" data-pid="' + esc(p.id) + '">' +
+      '<div class="whead" data-wtoggle="' + esc(p.id) + '"><div class="wname"><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, String(p.age || "").replace(/\s*tahun|\s*th\.?$/i, " th")].filter(Boolean).join(" · ")) + '</small>' +
       '<div class="wsub">' + esc(p.room || p.ward || "") + (p.mrn ? ' · RM ' + esc(p.mrn) : '') + ' · day ' + (daysBetween(p.first, today()) + 1) + '</div></div>' +
-      '<span class="wcount">' + (todosOpen ? todosOpen + ' to do' : '✓') + '</span></div>' +
-      '<div class="wtags">' + (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (s.post ? '<span class="wtag post">post-op</span>' : '') +
-      (s.opDate ? '<span class="wtag date">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn != null ? (opIn > 0 ? " (in " + opIn + " d)" : opIn === 0 ? " (today)" : " (" + (-opIn) + " d ago)") : "") + '</span>' : '') +
-      (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') + f.map(flagHtml).join("") + '</div>' +
-      (dx.length ? '<div class="wdx">' + dx.map(esc).join("<br>") + '</div>' : '');
-    // checklist
-    h += '<ul class="wtodo">' + p.todos.map(function (t, i) {
-      return '<li class="' + (t.done ? "done" : "") + '"><label><input type="checkbox" data-wtodo="' + i + '"' + (t.done ? " checked" : "") + '> <span>' + esc(t.text) + '</span>' + (t.by ? ' <small>' + esc(t.by) + '</small>' : '') + '</label></li>';
-    }).join("") + '<li class="wadd"><input type="text" placeholder="+ add to-do" data-wnew="1" enterkeyhint="done"></li></ul>';
+      '<span class="wcount' + (nTask ? "" : " ok") + '">' + (nTask ? nTask + '<small> to do</small>' : '✓') + '</span></div>';
+    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (s.post ? '<span class="wtag post">post-op</span>' : '') +
+      (s.opDate ? '<span class="wtag date">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn != null ? (opIn > 0 ? " · in " + opIn + " d" : opIn === 0 ? " · today" : " · " + (-opIn) + " d ago") : "") + '</span>' : '') +
+      (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') +
+      f.map(function (x, k) { return k < 3 || open ? flagHtml(x) : flagHtml(x).replace('class="wflag', 'class="wflag wx'); }).join("") +
+      (f.length > 3 && !open ? '<button class="wtag wplus" data-wtoggle="' + esc(p.id) + '">+' + (f.length - 3) + '</button>' : '');
+    if (tags) h += '<div class="wtags">' + tags + '</div>';
+    if (dx.length) h += '<div class="wdx">' + dx.map(esc).join("<br>") + '</div>';
+    // tasks to tick off
+    var li = function (x) { var t = x[0]; return '<li class="' + (t.done ? "done" : "") + '"><label><input type="checkbox" data-wtodo="' + x[1] + '"' + (t.done ? " checked" : "") + '> <span>' + esc(t.text) + '</span>' + byLabel(t.by) + '</label></li>'; };
+    var shown = open ? tasks : tasks.slice(0, 4);
+    h += '<ul class="wtodo">' + shown.map(li).join("") +
+      (tasks.length > shown.length ? '<li class="wmoretodo"><button class="link" data-wtoggle="' + esc(p.id) + '">+ ' + (tasks.length - shown.length) + ' more</button></li>' : '') +
+      (open ? p.todos.map(function (t, i) { return [t, i]; }).filter(function (x) { return x[0].done && !isOrder(x[0]) && !(ui.keep && ui.keep[p.id + ":" + x[0].k]); }).map(li).join("") : (done ? '<li class="wdone muted">✓ ' + done + ' done</li>' : '')) +
+      '<li class="wadd"><input type="text" placeholder="+ add to-do" data-wnew="1" enterkeyhint="done"></li></ul>';
+    if (orders.length) h += '<div class="worders' + (open ? " full" : "") + '" data-wtoggle="' + esc(p.id) + '"><b>💊 ' + orders.length + ' order' + (orders.length === 1 ? '' : 's') + '</b> ' +
+      orders.map(function (x) { return esc(x[0].text) + (open ? byLabel(x[0].by) : ""); }).join(open ? "<br>" : " · ") + '</div>';
     if (open) {
       h += '<div class="wdetail">';
-      if (d.S) h += '<p><b>S</b> ' + esc(d.S) + '</p>';
-      h += '<p><b>O</b> ' + esc([v.ku, v.gcs ? "GCS " + v.gcs : "", v.sys ? "TD " + v.sys + "/" + v.dia : "", v.hr ? "N " + v.hr : "", v.rr ? "RR " + v.rr : "", v.temp ? "T " + v.temp : "", v.spo2 ? "SpO₂ " + v.spo2 + "%" : ""].filter(Boolean).join(" · ")) + '</p>';
-      d.local.forEach(function (l) { h += '<p><b>' + esc(l.title || "Lokalis") + '</b><br>' + l.lines.map(function (x) { return esc(stripBullet(x)); }).join("<br>") + '</p>'; });
-      d.imaging.forEach(function (im) { h += '<p><b>📷 ' + esc(im.title) + '</b>' + (im.date ? ' <small>' + esc(fmtDate(im.date)) + '</small>' : '') + '<br>' + im.lines.map(esc).join("<br>") + '</p>'; });
-      h += labTable(p);
-      d.A.concat([]).forEach(function (g) { if (!/OT/i.test(g.by)) h += '<p><b>A/' + esc(g.by) + '</b> ' + g.items.map(esc).join("; ") + '</p>'; });
+      if (d.S) h += '<div class="wsec"><h4>Subjective</h4><p>' + esc(d.S) + '</p></div>';
+      var vit = [v.ku, v.gcs ? "GCS " + v.gcs : "", v.sys ? "TD " + v.sys + "/" + v.dia : "", v.hr ? "N " + v.hr : "", v.rr ? "RR " + v.rr : "", v.temp ? "T " + v.temp : "", v.spo2 ? "SpO₂ " + v.spo2 + "%" : ""].filter(Boolean);
+      if (vit.length) h += '<div class="wsec"><h4>Vitals</h4><p class="wvit">' + vit.map(function (x) { return '<span>' + esc(x) + '</span>'; }).join("") + '</p></div>';
+      d.local.forEach(function (l) { h += '<div class="wsec"><h4>' + esc(l.title || "Status lokalis") + '</h4><p>' + l.lines.map(function (x) { return esc(stripBullet(x)); }).join("<br>") + '</p></div>'; });
+      d.imaging.forEach(function (im) { h += '<div class="wsec"><h4>📷 ' + esc(im.title) + (im.date ? ' · ' + esc(fmtDate(im.date)) : '') + '</h4><p>' + im.lines.map(esc).join("<br>") + '</p></div>'; });
+      var lt = labTable(p); if (lt) h += '<div class="wsec"><h4>Labs</h4>' + lt + '</div>';
+      d.A.forEach(function (g) { if (!/OT/i.test(g.by)) h += '<div class="wsec"><h4>Assessment ' + esc(g.by) + '</h4><p>' + g.items.map(esc).join("<br>") + '</p></div>'; });
       if (d.RPS) h += '<details><summary>History (RPS, RPD, MOI)</summary><p>' + esc(d.RPS) + '</p>' + (d.RPD ? '<p><b>RPD</b> ' + esc(d.RPD) + '</p>' : '') + (d.RPO ? '<p><b>RPO</b> ' + esc(d.RPO) + '</p>' : '') + (d.surgHx ? '<p><b>Riw. operasi</b> ' + esc(d.surgHx) + '</p>' : '') + (d.moi ? '<p><b>MOI</b> ' + esc(d.moi) + '</p>' : '') + '</details>';
       if (p.days.length > 1) h += '<details><summary>Earlier days (' + (p.days.length - 1) + ')</summary>' + p.days.slice(0, -1).reverse().map(function (x) { return '<p><b>' + esc(fmtDate(x.date)) + '</b> S: ' + esc(x.day.S || "–") + '<br>P: ' + x.day.P.map(function (g) { return g.items.join("; "); }).map(esc).join(" | ") + '</p>'; }).join("") + '</details>';
-      h += '<label class="stack">My notes<textarea rows="2" data-wnote="1" placeholder="Only on this device">' + esc(p.note || "") + '</textarea></label>';
-      h += '<div class="row wbtns"><button data-wask="1">✨ Ask AI about this patient</button><button data-wlog="1">➕ Log as case</button>' +
-        (p.status === "discharged" ? '<button data-wreadmit="1">↩ Back to active</button>' : '<button data-wdc="1">🏠 Discharged</button>') + '<button class="danger" data-wdel="1">Delete</button></div>';
+      h += '<label class="stack wnote">My notes<textarea rows="2" data-wnote="1" placeholder="Only on this device">' + esc(p.note || "") + '</textarea></label>';
+      h += '<div class="wbtns"><button data-wask="1">✨ Ask AI</button><button data-wlog="1">➕ Log case</button>' +
+        (p.status === "discharged" ? '<button data-wreadmit="1">↩ Back to active</button>' : '<button data-wdc="1">🏠 Discharged</button>') + '<button class="danger" data-wdel="1">🗑 Delete</button></div>';
       h += '</div>';
     }
     h += '<button class="link wmore" data-wtoggle="' + esc(p.id) + '">' + (open ? "▲ Less" : "▼ Details, labs, imaging") + '</button></div>';
@@ -572,8 +596,10 @@
     var wards = {}; all.forEach(function (p) { wards[p.ward || "?"] = 1; });
     var missing = all.filter(function (p) { return p.missing; });
     var preop = all.filter(function (p) { return surgical(p).plan; }).length, flagged = all.filter(function (p) { return flagsFor(p).length; }).length;
-    var h = '<div class="wtop"><div><b>🛏 Ward</b> <span class="muted">' + all.length + ' patient' + (all.length === 1 ? '' : 's') + (all.length ? ' · ' + Object.keys(wards).length + ' ward' + (Object.keys(wards).length === 1 ? '' : 's') + ' · ' + preop + ' pre-op · ' + flagged + ' flagged' : '') +
-      (meta.lastImport ? ' · report ' + esc(fmtDate(meta.lastImport)) : '') + '</span></div>' +
+    var tasksOpen = all.reduce(function (n, p) { return n + openTasks(p).length; }, 0);
+    var nDis = Object.keys(W.patients).filter(function (k) { return W.patients[k].status === "discharged"; }).length;
+    var h = '<div class="wtop"><div><b class="wtitle">🛏 Ward</b><div class="muted tiny">' + (meta.lastImport ? 'Report ' + esc(fmtDate(meta.lastImport)) : 'No report yet') +
+      (all.length ? ' · ' + Object.keys(wards).length + ' ward' + (Object.keys(wards).length === 1 ? '' : 's') : '') + '</div></div>' +
       '<button class="primary" data-wpaste="1" title="Paste today\'s ward report">📋 Paste report</button></div>';
     if (ui.paste || ui.reading || !all.length && !Object.keys(W.patients).length) {
       h += '<div class="wpaste"><p class="muted">Copy the morning report from WhatsApp (long-press → Copy) and paste it here. Patients are split by 📍 ward and matched by RM number, so each day updates the same patients.</p>' +
@@ -586,9 +612,9 @@
         '<p class="muted tiny">🔒 Patient data stays on this device. It is not in backups or cloud sync unless you switch sync on below.</p></div>';
     }
     if (missing.length) h += '<div class="wmissing">Not in the latest report: ' + missing.map(function (p) { return '<b>' + esc(shortName(p)) + '</b> <button data-wdcid="' + esc(p.id) + '">Discharged</button> <button data-wkeep="' + esc(p.id) + '">Keep</button>'; }).join(" · ") + '</div>';
-    h += '<div class="wai"><form id="wdAsk" class="wask"><textarea id="wdQ" rows="1" placeholder="Paste a report (any format) or ask about your ward…" autocorrect="off"></textarea><button class="primary" type="submit">Go</button></form>' +
+    h += '<div class="wai"><form id="wdAsk" class="wask"><textarea id="wdQ" rows="1" placeholder="Paste a report or ask the AI…" autocorrect="off"></textarea><button class="primary" type="submit">Go</button></form>' +
         (all.length ? '<div class="chips wchips">' + CHIPS.map(function (c, i) { return '<button class="chip" data-wchip="' + i + '">' + c[0] + '</button>'; }).join("") + '</div>' : '') +
-        '<p class="muted tiny"><label class="wlang"><input type="checkbox" id="wdLang"' + (meta.lang === "id" ? " checked" : "") + '> 🇮🇩 Jawab Bahasa Indonesia</label> 🔒 Names and RM numbers are replaced with P1, P2… before anything goes to the AI.</p>';
+        '<div class="wfoot muted tiny"><label class="wlang"><input type="checkbox" id="wdLang"' + (meta.lang === "id" ? " checked" : "") + '> 🇮🇩 Jawab B. Indonesia</label><span title="Names and RM numbers are replaced with codes on this device before anything goes to the AI">🔒 Names &amp; RM hidden from AI</span></div>';
       if (ui.reading && !ui.paste) h += '<div class="wans muted">' + esc(ui.reading) + '</div>';
       if (ui.busy) h += '<div class="wans muted">✨ Thinking about ' + all.length + ' patients…</div>';
       else if (ui.ai && ui.ai.err) h += '<div class="wans bad">' + esc(ui.ai.err) + '</div>';
@@ -599,9 +625,11 @@
       }
       h += '</div>';
     if (all.length) {
-      h += '<div class="chips wfilters">' + [["all", "All"], ["preop", "🔪 Pre-op"], ["postop", "Post-op"], ["flags", "🚩 Flags"], ["todo", "☐ To do"], ["discharged", "🏠 Discharged"]].map(function (x) {
-        return '<button class="chip' + (meta.filter === x[0] ? " on" : "") + '" data-wfilter="' + x[0] + '">' + x[1] + '</button>';
-      }).join("") + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
+      var tile = function (k, n, lbl, cls) { return '<button class="wstat' + (cls || "") + (meta.filter === k ? " on" : "") + '" data-wfilter="' + (meta.filter === k && k !== "all" ? "all" : k) + '"><b>' + n + '</b><span>' + lbl + '</span></button>'; };
+      h += '<div class="wstats">' + tile("all", all.length, "Patients") + tile("preop", preop, "Pre-op") + tile("flags", flagged, "Flagged", flagged ? " bad" : "") + tile("todo", tasksOpen, "To do") + '</div>';
+      h += '<div class="chips wfilters">' + [["postop", "Post-op"], ["discharged", "🏠 Discharged" + (nDis ? " " + nDis : "")]].map(function (x) {
+        return '<button class="chip' + (meta.filter === x[0] ? " on" : "") + '" data-wfilter="' + (meta.filter === x[0] ? "all" : x[0]) + '">' + x[1] + '</button>';
+      }).join("") + (meta.filter !== "all" ? '<button class="chip" data-wfilter="all">✕ Clear</button>' : '') + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
       var lastWard = null;
       h += vis.map(function (p) {
         var head = meta.sort === "ward" && p.ward !== lastWard ? '<h3 class="wward">📍 ' + esc(p.ward || "No ward") + ' <small>' + vis.filter(function (x) { return x.ward === p.ward; }).length + '</small></h3>' : "";
@@ -615,6 +643,7 @@
       '<button class="danger" data-wwipe="1">Delete all ward data on this device</button></details>';
     root.innerHTML = h;
     var so = $("#wdSort", root); if (so) so.value = meta.sort;
+    var hd = document.querySelector("header"); if (hd) root.style.setProperty("--whead", hd.offsetHeight + "px");
   }
 
   function onClick(e) {
@@ -635,7 +664,7 @@
       smartImport(txt, date, !!t.dataset.wimportai).then(function (r) { afterImport(r, txt); });
       return;
     }
-    if (t.dataset.wfilter) { meta.filter = t.dataset.wfilter; saveMeta(); return render(); }
+    if ((el = t.closest("[data-wfilter]"))) { meta.filter = el.dataset.wfilter; saveMeta(); return render(); }
     if (t.dataset.wchip) { var c = CHIPS[+t.dataset.wchip]; return askAI(c[1]); }
     if (t.dataset.wclear) { ui.ai = null; return render(); }
     if (t.dataset.wcopy || t.dataset.wcopyn) {
@@ -670,7 +699,7 @@
       return;
     }
     if (!p) return;
-    if (t.dataset.wtodo != null) { p.todos[+t.dataset.wtodo].done = t.checked; p.t = Date.now(); save(); return render(); }
+    if (t.dataset.wtodo != null) { ui.keep = ui.keep || {}; ui.keep[p.id + ":" + p.todos[+t.dataset.wtodo].k] = 1; p.todos[+t.dataset.wtodo].done = t.checked; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wnote) { p.note = t.value; p.t = Date.now(); save(); }
   }
   function onKey(e) {
@@ -701,6 +730,8 @@
       if (e.target.id === "wdQ" && e.key === "Enter" && !e.shiftKey && !looksLikeReport(e.target.value)) { e.preventDefault(); $("#wdAsk", root).requestSubmit(); }
     });
     load(render);
+    // Ticked items stay visible (struck through) until you leave the Ward tab.
+    document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("nav [data-tab]"); if (b && b.dataset.tab !== "ward") ui.keep = {}; });
     window.addEventListener("ortholens-synced", function () { load(render); });
   }
 

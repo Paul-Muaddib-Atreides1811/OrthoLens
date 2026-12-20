@@ -473,3 +473,45 @@ nav button i { font-style: normal; }
 .wask textarea { flex: 1; min-width: 0; resize: none; min-height: 38px; max-height: 220px; line-height: 1.35; }
 .wdiag { margin: 8px 0; font-size: 12px; }
 .wdiag pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+
+/* Ward v2.8 */
+html[data-tab="ward"] #askForm, html[data-tab="ward"] #askHint { display: none; }
+.wtitle { font-size: 17px; }
+.wtop .tiny { margin-top: 1px; }
+.wstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 6px; }
+.wstat { display: flex; flex-direction: column; align-items: center; gap: 0; padding: 7px 2px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: inherit; }
+.wstat b { font-size: 19px; line-height: 1.1; }
+.wstat span { font-size: 11px; color: var(--muted); }
+.wstat.bad b { color: var(--bad); }
+.wstat.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); box-shadow: inset 0 0 0 1px var(--accent); }
+.wfilters { margin-bottom: 2px; }
+.wfoot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-top: 6px; }
+.wai { padding: 8px; }
+.wward { position: sticky; top: var(--whead, 0px); z-index: 1; background: var(--bg); padding: 6px 0 4px; margin: 10px 0 4px; }
+.wcard { border-left-width: 4px; }
+.wcard.tri-bad { border-left-color: var(--bad); }
+.wcard.tri-warn { border-left-color: var(--warn); }
+.wcard.tri-op { border-left-color: var(--accent); }
+.wname { min-width: 0; }
+.wname b { font-size: 15px; }
+.wcount { align-self: flex-start; font-weight: 700; font-size: 13px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 999px; padding: 2px 9px; }
+.wcount small { font-weight: 500; font-size: 11px; }
+.wcount.ok { color: var(--muted); background: var(--soft); }
+.wflag.wx { display: none; }
+.wplus { background: var(--soft); color: var(--muted); cursor: pointer; }
+.wtodo li label > span { flex: 1; min-width: 0; }
+.wby { font-style: normal; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; align-self: center; white-space: nowrap; }
+.wtodo .wdone, .wtodo .wmoretodo { font-size: 12px; padding: 2px 0; }
+.wtodo .wadd input { border-style: dashed; background: transparent; }
+.worders { font-size: 12px; color: var(--muted); background: var(--soft); border-radius: 8px; padding: 5px 8px; margin: 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.worders.full { white-space: normal; line-height: 1.5; }
+.worders b { color: var(--fg); font-weight: 600; }
+.wdetail { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
+.wsec h4 { margin: 10px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.wsec p { margin: 0; }
+.wvit { display: flex; flex-wrap: wrap; gap: 4px; }
+.wvit span { background: var(--soft); border-radius: 6px; padding: 1px 7px; }
+.wnote { margin-top: 10px; }
+.wbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 4px; }
+.wbtns button { margin: 0; }
+.wmore { display: block; width: 100%; text-align: center; }

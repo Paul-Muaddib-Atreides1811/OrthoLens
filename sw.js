@@ -1,5 +1,5 @@
 /* OrthoLens phone app: keeps the app's own files offline. AI requests and other sites are never cached. */
-var CACHE = "ortholens-2.7.0";
+var CACHE = "ortholens-2.8.0";
 var FILES = [
  "./",
  "ai.js",
