@@ -8,6 +8,9 @@
   var FILE = "ortholens-sync.json";
   var LOCAL_KEYS = ["caseLog", "quiz", "mcqStats", "mcqHistory", "mcqPacks", "mcqMine", "mcqAI", "olNotes", "mcqHidden", "olDays"];
   var SYNC_RX = /^(favs|popupMode|allowSites|blockSites|note:.+|ver:.+)$/;
+  // Ward patients (names, RM numbers) sync only if switched on in Ward settings.
+  var wardOn = false;
+  function keys() { return wardOn ? LOCAL_KEYS.concat(["olWard"]) : LOCAL_KEYS; }
   var cfg = { repo: "", token: "", auto: true, last: 0, lastErr: "" }, base = null, busy = null, timer = null, box = null;
 
   function J(x) { return JSON.stringify(x); }
@@ -17,10 +20,10 @@
   /* ---------- snapshot of the data that syncs ---------- */
   function snapshot() {
     return new Promise(function (res) {
-      chrome.storage.local.get(LOCAL_KEYS, function (loc) {
+      chrome.storage.local.get(keys(), function (loc) {
         chrome.storage.sync.get(null, function (sy) {
           var s = { local: {}, sync: {} };
-          LOCAL_KEYS.forEach(function (k) { if (loc[k] !== undefined) s.local[k] = loc[k]; });
+          keys().forEach(function (k) { if (loc[k] !== undefined) s.local[k] = loc[k]; });
           Object.keys(sy || {}).forEach(function (k) { if (SYNC_RX.test(k)) s.sync[k] = sy[k]; });
           res(s);
         });
@@ -74,8 +77,8 @@
     B = B || { local: {}, sync: {} }; R = R || { local: {}, sync: {} };
     var bl = B.local || {}, ll = L.local || {}, rl = R.local || {}, out = { local: {}, sync: {} };
     var lists = { caseLog: byId, olNotes: byId, mcqMine: byId, mcqAI: byId, mcqHistory: byT };
-    var maps = { mcqStats: 1, quiz: 1, mcqHidden: 1, mcqPacks: 1 };
-    LOCAL_KEYS.forEach(function (k) {
+    var maps = { mcqStats: 1, quiz: 1, mcqHidden: 1, mcqPacks: 1, olWard: 1 };
+    keys().forEach(function (k) {
       var v;
       if (lists[k]) v = mergeList(bl[k], ll[k], rl[k], lists[k]);
       else if (k === "olDays") v = mergeDays(bl[k], ll[k], rl[k]);
@@ -147,7 +150,7 @@
   /* ---------- apply merged data on this device ---------- */
   function apply(merged, local) {
     var setL = {}, delL = [], setS = {}, delS = [];
-    LOCAL_KEYS.forEach(function (k) {
+    keys().forEach(function (k) {
       if (k in merged.local) { if (!same(merged.local[k], local.local[k])) setL[k] = merged.local[k]; }
       else if (k in local.local) delL.push(k);
     });
@@ -164,6 +167,7 @@
     ]).then(function () {
       if (window.OrthoLensMCQ && OrthoLensMCQ.reload) OrthoLensMCQ.reload();
       if (window.OrthoLensReloadData) window.OrthoLensReloadData();
+      window.dispatchEvent(new Event("ortholens-synced"));
       return changed;
     });
   }
@@ -280,7 +284,8 @@
       box.addEventListener("click", onClick);
       box.addEventListener("change", function (e) { if (e.target.id === "cloudAuto" && cfg.repo) { cfg.auto = e.target.checked; chrome.storage.local.set({ olCloud: cfg }); } });
     }
-    chrome.storage.local.get({ olCloud: null, olCloudBase: null }, function (d) {
+    chrome.storage.local.get({ olCloud: null, olCloudBase: null, olWardMeta: null }, function (d) {
+      wardOn = !!(d.olWardMeta && d.olWardMeta.sync);
       if (d.olCloud) cfg = Object.assign(cfg, d.olCloud);
       base = d.olCloudBase;
       render();
@@ -289,7 +294,8 @@
     });
     chrome.storage.onChanged.addListener(function (ch, area) {
       var keys = Object.keys(ch);
-      if (keys.some(function (k) { return area === "local" ? LOCAL_KEYS.indexOf(k) !== -1 : SYNC_RX.test(k); })) schedule(15000);
+      if (ch.olWardMeta) wardOn = !!(ch.olWardMeta.newValue && ch.olWardMeta.newValue.sync);
+      if (keys.some(function (k) { return area === "local" ? keysNow().indexOf(k) !== -1 : SYNC_RX.test(k); })) schedule(15000);
     });
     // Phone: sync when the app goes to the background; laptop: when the panel is hidden.
     document.addEventListener("visibilitychange", function () {
@@ -298,6 +304,7 @@
     });
   }
 
-  window.OrthoLensSync = { syncNow: syncNow, merge: merge, _cfg: function () { return cfg; } };
+  function keysNow() { return keys(); }
+  window.OrthoLensSync = { setWard: function (on) { wardOn = !!on; schedule(500, true); }, syncNow: syncNow, merge: merge, _cfg: function () { return cfg; } };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

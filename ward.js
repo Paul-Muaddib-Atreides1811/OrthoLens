@@ -1,0 +1,541 @@
+/* OrthoLens Ward: inpatient list built from the morning ward report (e.g. the WhatsApp
+ * "kajian pagi" a junior sends), split by ward (📍) and patient, tracked day to day by MRN.
+ * Shows the Sp.OT diagnosis and plan as a checklist, surgery dates, abnormal labs/vitals and
+ * pending items, with an AI helper. Patient data stays on this device (not in backups; cloud
+ * sync only if switched on), and names/MRNs are replaced by P1, P2… before anything goes to the AI. */
+(function () {
+  "use strict";
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var root = null, W = { patients: {} }, meta = { retention: 30, lang: "", filter: "all", sort: "ward", wardOrder: [] }, ui = { paste: false, open: {}, ai: null, busy: false };
+  var DAY = 86400000;
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function toast(m) { var t = document.getElementById("toast"); if (!t) return; t.textContent = m; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove("on"); }, 2600); }
+  function today() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function fmtDate(iso) { if (!iso) return ""; var d = new Date(iso + "T00:00:00"); return isNaN(d) ? iso : d.toLocaleDateString(undefined, { day: "numeric", month: "short" }); }
+  function daysBetween(a, b) { return Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / DAY); }
+  // 15/12/2026, 15-12-26, 8/12/26 → 2026-12-15
+  function isoFrom(s) {
+    var m = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/.exec(s || ""); if (!m) return "";
+    var y = +m[3]; if (y < 100) y += 2000;
+    return y + "-" + String(+m[2]).padStart(2, "0") + "-" + String(+m[1]).padStart(2, "0");
+  }
+  function norm(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+
+  /* ================= Parser ================= */
+  var TITLE_RX = /^(?:\d+\s*[.)]\s*)?((?:Tn|Ny|Nn|Nona|An|By|Sdr|Sdri|Mr|Mrs|Ms)\.?)\s+(.+)$/i;
+  var HEAD = [
+    ["S", /^S\s*[\/:]\s*(.*)$/],
+    ["RPS", /^RPS\s*[\/:]?\s*(.*)$/i],
+    ["RPD", /^RPD\s*[\/:]?\s*(.*)$/i],
+    ["RPO", /^RPO\s*[\/:]?\s*(.*)$/i],
+    ["allergy", /^(?:R(?:iw(?:ayat)?)?\.?\s*alergi(?:\s*obat)?)\s*[\/:]?\s*(.*)$/i],
+    ["surgHx", /^Riw(?:ayat)?\.?\s*operasi\s*[\/:]?\s*(.*)$/i],
+    ["O", /^O\s*[\/:]\s*(.*)$/],
+    ["general", /^Status\s+generalis\s*:?\s*(.*)$/i],
+    ["local", /^Status\s+lokalis\s*(.*)$/i],
+    ["moi", /^MOI\b[^:]*:?\s*(.*)$/i],
+    ["support", /^Pemeriksaan\s+penunjang\s*:?\s*(.*)$/i],
+    ["lab", /^Lab(?:oratorium)?\b\s*(.*)$/i],
+    ["img", /^(?:Foto|Rontgen|X-?ray|CT|MRI|USG|Echo(?:cardiography)?)\b(.*)$/i],
+    ["A", /^A\s*\/\s*(.*)$/],
+    ["P", /^P\s*\/\s*(.*)$/]
+  ];
+  function cleanText(t) {
+    return String(t || "").replace(/[\u2060\u200b\u200c\u200d\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r/g, "");
+  }
+  function stripBullet(l) { return l.replace(/^\s*(?:[•●▪◦*·-]|\d+\s*[.)](?=\s))\s*/, "").trim(); }
+  function isBullet(l) { return /^\s*(?:[•●▪◦*·-]|\d+\s*[.)]\s)/.test(l); }
+
+  function parseHeader(line) {
+    var l = line.replace(/^\s*\d+\s*[.)]\s*/, "").trim();
+    var m = TITLE_RX.exec(l); if (!m) return null;
+    var parts = (m[1] + " " + m[2]).split("/").map(function (x) { return x.trim(); });
+    if (parts.length < 3) return null;
+    var sex = "", age = "", mrn = "", rest = [];
+    parts.slice(1).forEach(function (p) {
+      if (!sex && /^[LP]$/i.test(p)) sex = p.toUpperCase();
+      else if (!age && /^\d+\s*(tahun|thn|th|tahun\.|bulan|bln|hari|hr|y|yo|mo)?\.?$/i.test(p)) age = p.replace(/\s+/g, " ");
+      else if (!mrn && /^\d{5,10}$/.test(p.replace(/[\s.-]/g, ""))) mrn = p.replace(/[\s.-]/g, "");
+      else if (p) rest.push(p);
+    });
+    if (!sex && !age) return null;
+    var full = parts[0], tm = /^((?:Tn|Ny|Nn|Nona|An|By|Sdr|Sdri|Mr|Mrs|Ms)\.?)\s+(.+)$/i.exec(full);
+    return { title: tm ? tm[1].replace(/\.?$/, ".") : "", name: tm ? tm[2].trim() : full, sex: sex, age: age, mrn: mrn, room: rest.join(" / ") };
+  }
+
+  function parseLabs(lines, date) {
+    var items = [];
+    lines.forEach(function (l) {
+      l = stripBullet(l); if (!l) return;
+      var m = /^(.*?[A-Za-z][^:]*?)\s*:?\s*\*?\s*(-?\d+(?:[.,]\d+)?)\s*(.*)$/.exec(l);
+      if (m && !/^\d/.test(m[1])) items.push({ k: m[1].replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim(), v: parseFloat(m[2].replace(",", ".")), u: m[3].trim() });
+      else items.push({ k: l, v: null, u: "" });
+    });
+    return { date: date, items: items };
+  }
+
+  function parsePatientBlock(h, lines) {
+    var d = { S: "", RPS: "", RPD: "", RPO: "", allergy: "", surgHx: "", O: "", general: [], local: [], moi: "", labs: [], imaging: [], A: [], P: [], other: [] };
+    var cur = null, sub = null;
+    function push(text) {
+      if (!cur) { if (text) d.other.push(text); return; }
+      if (cur === "lab") { sub.lines.push(text); return; }
+      if (cur === "img") { sub.lines.push(stripBullet(text)); return; }
+      if (cur === "local") { sub.lines.push(text); return; }
+      if (cur === "A" || cur === "P") { var t = stripBullet(text); if (t) sub.items.push(t); return; }
+      if (cur === "general") { d.general.push(stripBullet(text)); return; }
+      if (cur === "support") { d.other.push(text); return; }
+      d[cur] = (d[cur] ? d[cur] + "\n" : "") + text;
+    }
+    lines.forEach(function (raw) {
+      var line = raw.trim(); if (!line) return;
+      for (var i = 0; i < HEAD.length; i++) {
+        var m = HEAD[i][1].exec(line); if (!m) continue;
+        var k = HEAD[i][0], rest = (m[1] || "").trim();
+        if (k === "S" && /^S\s*:\s*\d/.test(line)) break; // "S : 37,1 °C" is a temperature, not Subjective
+        cur = k;
+        if (k === "lab") { sub = { date: isoFrom(rest), lines: [] }; d.labs.push(sub); return; }
+        if (k === "img") { sub = { title: line.replace(/\s*\(?\s*\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\s*\)?\s*:?\s*$/, "").replace(/:\s*$/, ""), date: isoFrom(line), lines: [] }; d.imaging.push(sub); return; }
+        if (k === "local") { sub = { title: rest.replace(/:\s*$/, ""), lines: [] }; d.local.push(sub); return; }
+        if (k === "A" || k === "P") {
+          var by = (/^(Sp\.?\s*[A-Z][A-Za-z.]*|IGD|DPJP|PPDS|Bedah|Anestesi)\b\.?/i.exec(rest) || [""])[0];
+          var after = rest.slice(by.length).replace(/^[\s:.\-]+/, "");
+          sub = { by: by.replace(/\s+/g, "") || "", items: [] }; d[k].push(sub);
+          if (after) sub.items.push(stripBullet(after));
+          return;
+        }
+        if (rest) push(rest);
+        return;
+      }
+      push(line);
+    });
+    d.labs = d.labs.map(function (s) { return parseLabs(s.lines, s.date); }).filter(function (s) { return s.items.length; });
+    d.vitals = parseVitals(d.O + "\n" + d.other.join("\n"));
+    return d;
+  }
+  function parseVitals(t) {
+    var v = {}, m;
+    if ((m = /\bTD\s*:?\s*(\d{2,3})\s*\/\s*(\d{2,3})/i.exec(t))) { v.sys = +m[1]; v.dia = +m[2]; }
+    if ((m = /\b(?:Nadi|N|HR)\s*:?\s*(\d{2,4})\s*x/i.exec(t))) v.hr = +m[1];
+    if ((m = /\bRR\s*:?\s*(\d{1,3})/i.exec(t))) v.rr = +m[1];
+    if ((m = /\b(?:Suhu|S|T)\s*:?\s*(\d{2}(?:[.,]\d)?)\s*(?:°|C\b|$|\n)/im.exec(t))) v.temp = parseFloat(m[1].replace(",", "."));
+    if ((m = /SpO\s*[2₂]\s*:?\s*(\d{2,3})\s*%/i.exec(t))) v.spo2 = +m[1];
+    if ((m = /GCS\s*:?\s*(E\s*\d\s*V\s*[\dTx]\s*M\s*\d)/i.exec(t))) v.gcs = m[1].replace(/\s+/g, "");
+    if ((m = /Keadaan\s*umum\s*:?\s*([^\n]+)/i.exec(t))) v.ku = m[1].trim();
+    return v;
+  }
+
+  // Whole report → [{ward, header, day}]
+  function parseReport(text) {
+    var lines = cleanText(text).split("\n"), ward = "", out = [], cur = null;
+    function close() { if (cur) { cur.day = parsePatientBlock(cur.h, cur.lines); out.push(cur); cur = null; } }
+    lines.forEach(function (raw) {
+      var line = raw.trim();
+      if (/^📍/.test(line)) { close(); ward = line.replace(/^📍\s*/, "").replace(/\s*:\s*\d+\s*pasien.*$/i, "").replace(/\s*:\s*$/, "").trim(); return; }
+      if (/^_{3,}|^-{5,}|^={5,}/.test(line)) { close(); return; }
+      if (/^terima\s*kasih/i.test(line)) { close(); return; }
+      var h = parseHeader(line);
+      if (h) { close(); cur = { ward: ward || (h.room.split(/\s+kamar|\s*\/\s*/i)[0] || "").trim(), h: h, lines: [] }; return; }
+      if (cur) cur.lines.push(raw);
+    });
+    close();
+    return out;
+  }
+
+  /* ================= Clinical rules ================= */
+  var LABS = [
+    [/^(hb|hgb|hemoglobin|haemoglobin)\b/i, "Hb", 12, 17.5],
+    [/(\bwbc\b|leuko|lekosit|leukosit)/i, "WBC", 4, 11],
+    [/(\bplt\b|trombosit|platelet)/i, "PLT", 150, 450],
+    [/(\bhct\b|hematokrit|haematocrit)/i, "Hct", 36, 52],
+    [/^(na|natrium)\b/i, "Na", 135, 145],
+    [/^(k|kalium)\b/i, "K", 3.5, 5.1],
+    [/^(cl|klorida|chloride)\b/i, "Cl", 98, 107],
+    [/(ca\s*ion|calcium\s*ion|kalsium\s*ion|ion(?:ized)?\s*ca)/i, "Ca ion", 1.12, 1.32],
+    [/(\bgds\b|glukosa\s*sewaktu|gula\s*darah\s*sewaktu|\bgd\s*sewaktu|\bgdp\b|glukosa)/i, "GDS", 70, 200],
+    [/(kreatinin|creatinin|creatinine|^cr\b)/i, "Creat", 0.5, 1.3],
+    [/\binr\b/i, "INR", 0.8, 1.4],
+    [/\baptt\b/i, "APTT", 22, 40],
+    [/^pt\b/i, "PT", 9, 14],
+    [/albumin/i, "Albumin", 3.5, 5.2],
+    [/(\besr\b|\bled\b|laju\s*endap)/i, "ESR", 0, 30],
+    [/\bcrp\b/i, "CRP", 0, 10]
+  ];
+  function labKey(k) { for (var i = 0; i < LABS.length; i++) if (LABS[i][0].test(k)) return LABS[i]; return null; }
+  function latest(p) { return p.days[p.days.length - 1]; }
+  function lastLab(p) {
+    var best = null;
+    p.days.forEach(function (d) { d.day.labs.forEach(function (l) { if (!best || (l.date || d.date) >= (best.date || "")) best = { date: l.date || d.date, items: l.items }; }); });
+    return best;
+  }
+  function flagsFor(p) {
+    var f = [], d = latest(p).day, v = d.vitals || {};
+    if (v.hr > 250) f.push({ s: "typo", t: "N " + v.hr + " x/m: typo?" });
+    else if (v.hr > 110 || (v.hr && v.hr < 50)) f.push({ s: "bad", t: "N " + v.hr });
+    if (v.sys >= 160 || v.dia >= 100) f.push({ s: "bad", t: "TD " + v.sys + "/" + v.dia });
+    if (v.sys && v.sys < 90) f.push({ s: "bad", t: "TD " + v.sys + "/" + v.dia + " (low)" });
+    if (v.temp >= 38) f.push({ s: "bad", t: "Febris " + v.temp + "°" });
+    if (v.rr > 24) f.push({ s: "bad", t: "RR " + v.rr });
+    if (v.spo2 && v.spo2 < 95) f.push({ s: "bad", t: "SpO₂ " + v.spo2 + "%" });
+    if (v.gcs && v.gcs !== "E4V5M6") f.push({ s: "bad", t: "GCS " + v.gcs });
+    var L = lastLab(p);
+    if (L) {
+      L.items.forEach(function (it) {
+        var r = labKey(it.k); if (!r || it.v == null) return;
+        if (it.v < r[2]) f.push({ s: "lab", t: r[1] + " " + it.v + " ↓" });
+        else if (it.v > r[3]) f.push({ s: "lab", t: r[1] + " " + it.v + " ↑" });
+      });
+      var age = L.date ? daysBetween(L.date, latest(p).date) : 0;
+      if (age >= 5) f.push({ s: "old", t: "Labs " + age + " d old" });
+    }
+    d.imaging.forEach(function (im) { if (im.lines.some(function (l) { return /belum\s*ada\s*bacaan|menunggu\s*bacaan/i.test(l); })) f.push({ s: "pend", t: im.title.replace(/^Foto\s*/i, "") + ": no reading yet" }); });
+    return f;
+  }
+  // Surgical status from A/P of the orthopaedic team.
+  function otOf(d, which) {
+    var g = d[which].filter(function (x) { return /OT|ORT|IGD|^$/i.test(x.by); });
+    return (g.length ? g : d[which].slice(0, 1)).reduce(function (a, x) { return a.concat(x.items); }, []);
+  }
+  function surgical(p) {
+    var d = latest(p).day, plan = otOf(d, "P").join(" \n "), dx = otOf(d, "A").join(" \n "), all = plan + "\n" + dx;
+    var pro = /\bpro\s+([^\n(]+?)(?:\s*\(|\n|$)/i.exec(plan) || /\bpro\s+([^\n(]+?)(?:\s*\(|\n|$)/i.exec(dx);
+    var post = /\b(post|pasca|s\/p)\s*(op|operasi|[a-z]+)/i.exec(dx) || /\bPOD\s*\d+/i.exec(all);
+    var date = (/(?:tanggal|tgl|jadwal|op(?:erasi)?)\s*(?:tanggal|tgl)?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i.exec(all) || [])[1];
+    return { plan: pro ? "pro " + pro[1].trim() : "", post: !!post && !pro, opDate: date ? isoFrom(date) : "" };
+  }
+
+  /* ================= Storage ================= */
+  function save() { chrome.storage.local.set({ olWard: W.patients }); }
+  function saveMeta() { chrome.storage.local.set({ olWardMeta: meta }); }
+  function load(cb) {
+    chrome.storage.local.get({ olWard: {}, olWardMeta: null }, function (d) {
+      W.patients = d.olWard || {};
+      if (d.olWardMeta) meta = Object.assign(meta, d.olWardMeta);
+      // Discharged patients are deleted after the retention period.
+      var cut = Date.now() - (meta.retention || 30) * DAY, n = 0;
+      Object.keys(W.patients).forEach(function (id) { var p = W.patients[id]; if (p.status === "discharged" && (p.dischargedAt || 0) < cut) { delete W.patients[id]; n++; } });
+      if (n) save();
+      if (cb) cb();
+    });
+  }
+  function pid(h) { return h.mrn ? "mrn:" + h.mrn : "name:" + norm(h.title + " " + h.name); }
+  function todoKey(t) { return norm(t).slice(0, 80); }
+
+  function importReport(text, date) {
+    var parsed = parseReport(text);
+    if (!parsed.length) return { n: 0 };
+    var seen = {}, added = 0, updated = 0, order = [];
+    parsed.forEach(function (x) {
+      var id = pid(x.h), p = W.patients[id];
+      if (order.indexOf(x.ward) === -1 && x.ward) order.push(x.ward);
+      if (!p) { p = W.patients[id] = { id: id, first: date, days: [], todos: [], note: "", status: "active" }; added++; } else updated++;
+      seen[id] = 1;
+      p.title = x.h.title; p.name = x.h.name; p.sex = x.h.sex; p.age = x.h.age; p.mrn = x.h.mrn; p.room = x.h.room; p.ward = x.ward;
+      if (p.status === "discharged") { p.status = "active"; delete p.dischargedAt; }
+      p.days = p.days.filter(function (d) { return d.date !== date; });
+      p.days.push({ date: date, day: x.day });
+      p.days.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+      if (p.days.length > 21) p.days = p.days.slice(-21);
+      p.last = p.days[p.days.length - 1].date;
+      // Plans become a checklist; ticks are kept when the same item appears again.
+      var d = latest(p).day, keep = {};
+      p.todos.forEach(function (t) { keep[t.k] = t; });
+      var todos = [];
+      d.P.forEach(function (g) { g.items.forEach(function (it) { var k = todoKey(it), old = keep[k]; todos.push({ k: k, text: it, by: g.by, done: old ? old.done : false }); delete keep[k]; }); });
+      Object.keys(keep).forEach(function (k) { if (keep[k].mine) todos.push(keep[k]); }); // your own to-dos stay
+      p.todos = todos;
+      p.missing = false;
+      p.t = Date.now();
+    });
+    // Active patients missing from the newest report: probably discharged.
+    var newest = Object.keys(W.patients).reduce(function (m, id) { return W.patients[id].last > m ? W.patients[id].last : m; }, "");
+    if (date >= newest) Object.keys(W.patients).forEach(function (id) { var p = W.patients[id]; if (!seen[id] && p.status === "active") { p.missing = true; p.t = Date.now(); } });
+    meta.wardOrder = order.concat(meta.wardOrder.filter(function (w) { return order.indexOf(w) === -1; }));
+    meta.lastImport = date; saveMeta(); save();
+    return { n: parsed.length, added: added, updated: updated };
+  }
+
+  /* ================= De-identified context for the AI ================= */
+  function deidentify(list) {
+    var map = {}, scrub = [];
+    list.forEach(function (p, i) {
+      var tok = "P" + (i + 1); map[tok] = p;
+      (p.name || "").split(/\s+/).filter(function (w) { return w.replace(/[^A-Za-z]/g, "").length >= 3; }).forEach(function (w) { scrub.push([new RegExp("\\b" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "gi"), tok]); });
+      if (p.mrn) scrub.push([new RegExp(p.mrn, "g"), "[MRN]"]);
+    });
+    function clean(s) { s = String(s || ""); scrub.forEach(function (r) { s = s.replace(r[0], r[1]); }); return s; }
+    var text = list.map(function (p, i) {
+      var tok = "P" + (i + 1), D = latest(p), d = D.day, s = surgical(p), L = lastLab(p), v = d.vitals || {};
+      var lines = [tok + " | " + (p.sex || "?") + " " + (p.age || "") + " | ward " + (p.ward || "?") + (p.room ? " (" + p.room.replace(/\d{5,}/g, "") + ")" : "") + " | in list since " + p.first + " | latest report " + D.date + (p.missing ? " | NOT in latest report" : "")];
+      if (d.S) lines.push("S: " + d.S.replace(/\s+/g, " "));
+      if (d.RPS) lines.push("History: " + d.RPS.replace(/\s+/g, " ").slice(0, 600));
+      if (d.RPD) lines.push("PMH: " + d.RPD.replace(/\s+/g, " "));
+      if (d.surgHx) lines.push("Previous surgery: " + d.surgHx.replace(/\s+/g, " "));
+      lines.push("Vitals: " + ["TD " + (v.sys ? v.sys + "/" + v.dia : "?"), "N " + (v.hr || "?"), "RR " + (v.rr || "?"), "T " + (v.temp || "?"), "SpO2 " + (v.spo2 || "?"), v.gcs ? "GCS " + v.gcs : ""].join(", "));
+      d.local.forEach(function (l) { lines.push("Local " + l.title + ": " + l.lines.map(stripBullet).join("; ")); });
+      d.imaging.forEach(function (im) { lines.push(im.title + (im.date ? " (" + im.date + ")" : "") + ": " + im.lines.join("; ")); });
+      if (L) lines.push("Labs (" + (L.date || "?") + "): " + L.items.map(function (it) { return it.k + " " + (it.v == null ? "" : it.v) + " " + it.u; }).join(", "));
+      d.A.forEach(function (g) { lines.push("A/" + (g.by || "") + ": " + g.items.join("; ")); });
+      d.P.forEach(function (g) { lines.push("P/" + (g.by || "") + ": " + g.items.join("; ")); });
+      var open = p.todos.filter(function (t) { return !t.done; }).map(function (t) { return t.text; });
+      if (open.length) lines.push("Open to-dos: " + open.join("; "));
+      if (s.opDate) lines.push("Surgery date: " + s.opDate);
+      if (p.note) lines.push("Resident note: " + p.note.replace(/\s+/g, " "));
+      return lines.join("\n");
+    }).join("\n\n");
+    return { text: clean(text), map: map };
+  }
+  var AI_SPEC = {
+    system: "You help an orthopaedic surgery resident in Indonesia manage inpatients from the morning ward report. " +
+      "Patients are identified only by codes like P1, P2 (names and record numbers were removed on purpose; never guess them). " +
+      "Be concise and clinically practical: what to do today, what is pending, what is abnormal, what blocks surgery. " +
+      "Use only the data given; when something needed is missing (e.g. no coagulation, no consult answer, no imaging reading), say it is missing. " +
+      "Do not invent results. Flag implausible values as possible typos. Answer in the language the resident asks in, or in Indonesian if asked. " +
+      "Refer to patients by their code. Put the overall answer in 'answer' (short paragraphs or numbered lines, plain text) and one entry per relevant patient in 'patients'.",
+    schema: {
+      type: "object", additionalProperties: false, required: ["answer", "patients"],
+      properties: {
+        answer: { type: "string" },
+        patients: { type: "array", items: { type: "object", additionalProperties: false, required: ["ref", "note"], properties: { ref: { type: "string" }, note: { type: "string" } } } }
+      }
+    }
+  };
+  var CHIPS = [
+    ["⚡ Prioritize today", "Prioritize today's work for my ward: what must be done first, by whom, and why. Group by urgency."],
+    ["🩺 Pre-op readiness", "For each patient waiting for surgery: are they ready? List what is still missing (labs, consults, imaging, consent, schedule)."],
+    ["🚩 Red flags", "Any red flags, abnormal or implausible values, or patients at risk (compartment syndrome, infection, bleeding, DVT)? Be specific."],
+    ["📝 Consultant summary", "Write a short summary of the ward for my consultant, one or two lines per patient, surgical plan first."],
+    ["💬 Reply to junior", "Draft a short WhatsApp reply to my junior in Indonesian with today's instructions per patient (use the patient codes)."],
+    ["🗓 OK list", "Make the operating list: patients planned for surgery with procedure, date if known, and readiness."]
+  ];
+
+  function askAI(q, onlyId) {
+    if (!window.OrthoLensAI || !OrthoLensAI.ready()) { ui.ai = { err: "Set up an AI key first (⚙ Settings → AI)." }; return render(); }
+    var list = active().filter(function (p) { return !onlyId || p.id === onlyId; });
+    if (!list.length) { ui.ai = { err: "No patients yet. Paste a ward report first." }; return render(); }
+    var ctx = deidentify(list);
+    var user = "Ward data (" + list.length + " patients, de-identified):\n<<<\n" + ctx.text + "\n>>>\n\nResident's request: " + q +
+      (meta.lang === "id" ? "\n\nJawab dalam Bahasa Indonesia." : "");
+    ui.busy = true; ui.ai = { q: q, map: ctx.map }; render();
+    OrthoLensAI.call(user, null, AI_SPEC).then(function (r) {
+      var d = JSON.parse(String(r.json).match(/\{[\s\S]*\}/)[0]);
+      ui.ai.answer = d.answer || ""; ui.ai.patients = d.patients || [];
+    }).catch(function (e) { ui.ai.err = "AI request failed: " + e.message; })
+      .then(function () { ui.busy = false; render(); var el = $("#wdAns"); if (el) el.scrollIntoView({ block: "nearest" }); });
+  }
+  // P1 → "P1 · Tn. Name" (names are put back only on this device)
+  function relink(s, map) {
+    return esc(s).replace(/\bP(\d+)\b/g, function (m) { var p = map[m]; return p ? '<b class="wtok">' + m + " · " + esc(shortName(p)) + "</b>" : m; });
+  }
+  function shortName(p) { return (p.title ? p.title + " " : "") + (p.name || "").split(/\s+/).slice(0, 2).join(" "); }
+
+  /* ================= UI ================= */
+  function active() {
+    return Object.keys(W.patients).map(function (id) { return W.patients[id]; }).filter(function (p) { return p.status !== "discharged" && p.days && p.days.length; });
+  }
+  function visible() {
+    var list = meta.filter === "discharged" ? Object.keys(W.patients).map(function (k) { return W.patients[k]; }).filter(function (p) { return p.status === "discharged"; }) : active();
+    list = list.filter(function (p) {
+      var s = surgical(p);
+      if (meta.filter === "preop") return !!s.plan;
+      if (meta.filter === "postop") return s.post;
+      if (meta.filter === "flags") return flagsFor(p).length > 0;
+      if (meta.filter === "todo") return p.todos.some(function (t) { return !t.done; });
+      return true;
+    });
+    var wi = function (w) { var i = meta.wardOrder.indexOf(w); return i === -1 ? 99 : i; };
+    var sorts = {
+      ward: function (a, b) { return wi(a.ward) - wi(b.ward) || String(a.room).localeCompare(String(b.room)); },
+      op: function (a, b) { var x = surgical(a).opDate || "9999", y = surgical(b).opDate || "9999"; return x < y ? -1 : x > y ? 1 : 0; },
+      flags: function (a, b) { return flagsFor(b).length - flagsFor(a).length; },
+      name: function (a, b) { return String(a.name).localeCompare(String(b.name)); }
+    };
+    return list.sort(sorts[meta.sort] || sorts.ward);
+  }
+  function flagHtml(f) { return '<span class="wflag ' + f.s + '">' + esc(f.t) + '</span>'; }
+
+  function card(p) {
+    var D = latest(p), d = D.day, s = surgical(p), f = flagsFor(p), open = ui.open[p.id], v = d.vitals || {};
+    var dx = otOf(d, "A"), todosOpen = p.todos.filter(function (t) { return !t.done; }).length;
+    var opIn = s.opDate ? daysBetween(today(), s.opDate) : null;
+    var h = '<div class="wcard' + (p.missing ? " missing" : "") + '" data-pid="' + esc(p.id) + '">' +
+      '<div class="whead" data-wtoggle="' + esc(p.id) + '"><div><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, p.age].filter(Boolean).join(" · ")) + '</small>' +
+      '<div class="wsub">' + esc(p.room || p.ward || "") + (p.mrn ? ' · RM ' + esc(p.mrn) : '') + ' · day ' + (daysBetween(p.first, today()) + 1) + '</div></div>' +
+      '<span class="wcount">' + (todosOpen ? todosOpen + ' to do' : '✓') + '</span></div>' +
+      '<div class="wtags">' + (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (s.post ? '<span class="wtag post">post-op</span>' : '') +
+      (s.opDate ? '<span class="wtag date">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn != null ? (opIn > 0 ? " (in " + opIn + " d)" : opIn === 0 ? " (today)" : " (" + (-opIn) + " d ago)") : "") + '</span>' : '') +
+      (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') + f.map(flagHtml).join("") + '</div>' +
+      (dx.length ? '<div class="wdx">' + dx.map(esc).join("<br>") + '</div>' : '');
+    // checklist
+    h += '<ul class="wtodo">' + p.todos.map(function (t, i) {
+      return '<li class="' + (t.done ? "done" : "") + '"><label><input type="checkbox" data-wtodo="' + i + '"' + (t.done ? " checked" : "") + '> <span>' + esc(t.text) + '</span>' + (t.by ? ' <small>' + esc(t.by) + '</small>' : '') + '</label></li>';
+    }).join("") + '<li class="wadd"><input type="text" placeholder="+ add to-do" data-wnew="1" enterkeyhint="done"></li></ul>';
+    if (open) {
+      h += '<div class="wdetail">';
+      if (d.S) h += '<p><b>S</b> ' + esc(d.S) + '</p>';
+      h += '<p><b>O</b> ' + esc([v.ku, v.gcs ? "GCS " + v.gcs : "", v.sys ? "TD " + v.sys + "/" + v.dia : "", v.hr ? "N " + v.hr : "", v.rr ? "RR " + v.rr : "", v.temp ? "T " + v.temp : "", v.spo2 ? "SpO₂ " + v.spo2 + "%" : ""].filter(Boolean).join(" · ")) + '</p>';
+      d.local.forEach(function (l) { h += '<p><b>' + esc(l.title || "Lokalis") + '</b><br>' + l.lines.map(function (x) { return esc(stripBullet(x)); }).join("<br>") + '</p>'; });
+      d.imaging.forEach(function (im) { h += '<p><b>📷 ' + esc(im.title) + '</b>' + (im.date ? ' <small>' + esc(fmtDate(im.date)) + '</small>' : '') + '<br>' + im.lines.map(esc).join("<br>") + '</p>'; });
+      h += labTable(p);
+      d.A.concat([]).forEach(function (g) { if (!/OT/i.test(g.by)) h += '<p><b>A/' + esc(g.by) + '</b> ' + g.items.map(esc).join("; ") + '</p>'; });
+      if (d.RPS) h += '<details><summary>History (RPS, RPD, MOI)</summary><p>' + esc(d.RPS) + '</p>' + (d.RPD ? '<p><b>RPD</b> ' + esc(d.RPD) + '</p>' : '') + (d.RPO ? '<p><b>RPO</b> ' + esc(d.RPO) + '</p>' : '') + (d.surgHx ? '<p><b>Riw. operasi</b> ' + esc(d.surgHx) + '</p>' : '') + (d.moi ? '<p><b>MOI</b> ' + esc(d.moi) + '</p>' : '') + '</details>';
+      if (p.days.length > 1) h += '<details><summary>Earlier days (' + (p.days.length - 1) + ')</summary>' + p.days.slice(0, -1).reverse().map(function (x) { return '<p><b>' + esc(fmtDate(x.date)) + '</b> S: ' + esc(x.day.S || "–") + '<br>P: ' + x.day.P.map(function (g) { return g.items.join("; "); }).map(esc).join(" | ") + '</p>'; }).join("") + '</details>';
+      h += '<label class="stack">My notes<textarea rows="2" data-wnote="1" placeholder="Only on this device">' + esc(p.note || "") + '</textarea></label>';
+      h += '<div class="row wbtns"><button data-wask="1">✨ Ask AI about this patient</button><button data-wlog="1">➕ Log as case</button>' +
+        (p.status === "discharged" ? '<button data-wreadmit="1">↩ Back to active</button>' : '<button data-wdc="1">🏠 Discharged</button>') + '<button class="danger" data-wdel="1">Delete</button></div>';
+      h += '</div>';
+    }
+    h += '<button class="link wmore" data-wtoggle="' + esc(p.id) + '">' + (open ? "▲ Less" : "▼ Details, labs, imaging") + '</button></div>';
+    return h;
+  }
+  function labTable(p) {
+    // Trend of the main labs over all reports.
+    var cols = [], rows = {};
+    p.days.forEach(function (x) { x.day.labs.forEach(function (l) { var dt = l.date || x.date; if (cols.indexOf(dt) === -1) cols.push(dt); l.items.forEach(function (it) { var r = labKey(it.k), k = r ? r[1] : it.k; rows[k] = rows[k] || { r: r, v: {} }; rows[k].v[dt] = it.v == null ? it.k : it.v; }); }); });
+    if (!cols.length) return "";
+    cols.sort(); cols = cols.slice(-4);
+    var keys = Object.keys(rows).filter(function (k) { return cols.some(function (c) { return rows[k].v[c] != null; }); });
+    return '<div class="wlabs"><table><tr><th>Lab</th>' + cols.map(function (c) { return '<th>' + esc(fmtDate(c)) + '</th>'; }).join("") + '</tr>' + keys.map(function (k) {
+      var r = rows[k].r;
+      return '<tr><td>' + esc(k) + '</td>' + cols.map(function (c) {
+        var v = rows[k].v[c]; if (v == null) return '<td></td>';
+        var cls = r && typeof v === "number" ? (v < r[2] ? "lo" : v > r[3] ? "hi" : "") : "";
+        return '<td class="' + cls + '">' + esc(typeof v === "number" ? v : "✓") + '</td>';
+      }).join("") + '</tr>';
+    }).join("") + '</table></div>';
+  }
+
+  function render() {
+    if (!root) return;
+    var all = active(), vis = visible();
+    var wards = {}; all.forEach(function (p) { wards[p.ward || "?"] = 1; });
+    var missing = all.filter(function (p) { return p.missing; });
+    var preop = all.filter(function (p) { return surgical(p).plan; }).length, flagged = all.filter(function (p) { return flagsFor(p).length; }).length;
+    var h = '<div class="wtop"><div><b>🛏 Ward</b> <span class="muted">' + all.length + ' patient' + (all.length === 1 ? '' : 's') + (all.length ? ' · ' + Object.keys(wards).length + ' ward' + (Object.keys(wards).length === 1 ? '' : 's') + ' · ' + preop + ' pre-op · ' + flagged + ' flagged' : '') +
+      (meta.lastImport ? ' · report ' + esc(fmtDate(meta.lastImport)) : '') + '</span></div>' +
+      '<button class="primary" data-wpaste="1" title="Paste today\'s ward report">📋 Paste report</button></div>';
+    if (ui.paste || !all.length && !Object.keys(W.patients).length) {
+      h += '<div class="wpaste"><p class="muted">Copy the morning report from WhatsApp (long-press → Copy) and paste it here. Patients are split by 📍 ward and matched by RM number, so each day updates the same patients.</p>' +
+        '<textarea id="wdText" rows="7" placeholder="Izin mengirimkan kajian pagi ini dokter&#10;📍Ward A : 1 Pasien&#10;1. Tn. Name/L/45 Tahun/RM/Ward A&#10;S/ …"></textarea>' +
+        '<div class="row"><button data-wclip="1">📥 Paste from clipboard</button><label class="wdate">Report date <input type="date" id="wdDate" value="' + today() + '"></label></div>' +
+        '<div class="row"><button class="primary" data-wimport="1">Import</button>' + (all.length ? '<button data-wcancel="1">Cancel</button>' : '') + '</div>' +
+        '<p class="muted tiny">🔒 Patient data stays on this device. It is not in backups or cloud sync unless you switch sync on below.</p></div>';
+    }
+    if (missing.length) h += '<div class="wmissing">Not in the latest report: ' + missing.map(function (p) { return '<b>' + esc(shortName(p)) + '</b> <button data-wdcid="' + esc(p.id) + '">Discharged</button> <button data-wkeep="' + esc(p.id) + '">Keep</button>'; }).join(" · ") + '</div>';
+    if (all.length) {
+      h += '<div class="wai"><form id="wdAsk" class="wask"><input id="wdQ" type="text" placeholder="Ask about your ward… e.g. who is ready for surgery?" enterkeyhint="go" autocorrect="off"><button class="primary" type="submit">Ask</button></form>' +
+        '<div class="chips wchips">' + CHIPS.map(function (c, i) { return '<button class="chip" data-wchip="' + i + '">' + c[0] + '</button>'; }).join("") +
+        '</div><p class="muted tiny"><label class="wlang"><input type="checkbox" id="wdLang"' + (meta.lang === "id" ? " checked" : "") + '> 🇮🇩 Jawab Bahasa Indonesia</label> 🔒 Names and RM numbers are replaced with P1, P2… before anything goes to the AI.</p>';
+      if (ui.busy) h += '<div class="wans muted">✨ Thinking about ' + all.length + ' patients…</div>';
+      else if (ui.ai && ui.ai.err) h += '<div class="wans bad">' + esc(ui.ai.err) + '</div>';
+      else if (ui.ai && ui.ai.answer != null) {
+        h += '<div class="wans" id="wdAns"><div class="wq">' + esc(ui.ai.q) + '</div><div class="wa">' + relink(ui.ai.answer, ui.ai.map).replace(/\n/g, "<br>") + '</div>' +
+          (ui.ai.patients.length ? '<ul>' + ui.ai.patients.map(function (x) { return '<li>' + relink(x.ref, ui.ai.map) + ': ' + relink(x.note, ui.ai.map) + '</li>'; }).join("") + '</ul>' : '') +
+          '<div class="row"><button data-wcopy="1">📋 Copy (with codes)</button><button data-wcopyn="1">📋 Copy with names</button><button data-wclear="1">✕</button></div></div>';
+      }
+      h += '</div>';
+      h += '<div class="chips wfilters">' + [["all", "All"], ["preop", "🔪 Pre-op"], ["postop", "Post-op"], ["flags", "🚩 Flags"], ["todo", "☐ To do"], ["discharged", "🏠 Discharged"]].map(function (x) {
+        return '<button class="chip' + (meta.filter === x[0] ? " on" : "") + '" data-wfilter="' + x[0] + '">' + x[1] + '</button>';
+      }).join("") + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
+      var lastWard = null;
+      h += vis.map(function (p) {
+        var head = meta.sort === "ward" && p.ward !== lastWard ? '<h3 class="wward">📍 ' + esc(p.ward || "No ward") + ' <small>' + vis.filter(function (x) { return x.ward === p.ward; }).length + '</small></h3>' : "";
+        lastWard = p.ward; return head + card(p);
+      }).join("") || '<div class="empty">No patients match.</div>';
+    }
+    h += '<details class="wset"><summary>Ward settings & privacy</summary>' +
+      '<label class="opt">Delete discharged patients after <select id="wdRet">' + [7, 14, 30, 90].map(function (n) { return '<option' + (meta.retention === n ? " selected" : "") + '>' + n + '</option>'; }).join("") + '</select> days</label>' +
+      '<label class="opt"><input type="checkbox" id="wdSync"' + (meta.sync ? " checked" : "") + '> Include ward patients in cloud sync (sends names and RM numbers to your private GitHub repository; earlier versions stay in its history)</label>' +
+      '<p class="muted tiny">The ward list is never in Export backup. On iPhone, keep a passcode/Face ID on the phone.</p>' +
+      '<button class="danger" data-wwipe="1">Delete all ward data on this device</button></details>';
+    root.innerHTML = h;
+    var so = $("#wdSort", root); if (so) so.value = meta.sort;
+  }
+
+  function onClick(e) {
+    var t = e.target, el;
+    var card = t.closest(".wcard"), p = card ? W.patients[card.dataset.pid] : null;
+    if ((el = t.closest("[data-wtoggle]"))) { ui.open[el.dataset.wtoggle] = !ui.open[el.dataset.wtoggle]; return render(); }
+    if (t.dataset.wpaste) { ui.paste = !ui.paste; render(); var ta = $("#wdText", root); if (ta) ta.focus(); return; }
+    if (t.dataset.wcancel) { ui.paste = false; return render(); }
+    if (t.dataset.wclip) {
+      if (!navigator.clipboard || !navigator.clipboard.readText) return toast("Long-press the box and choose Paste");
+      navigator.clipboard.readText().then(function (txt) { $("#wdText", root).value = txt; }, function () { toast("Long-press the box and choose Paste"); });
+      return;
+    }
+    if (t.dataset.wimport) {
+      var txt = $("#wdText", root).value, date = $("#wdDate", root).value || today();
+      var r = importReport(txt, date);
+      if (!r.n) return toast("No patients found. Check the format: “1. Tn. Name/L/59 Tahun/RM/Ward”.");
+      ui.paste = false; render();
+      return toast("Imported " + r.n + " patient" + (r.n === 1 ? "" : "s") + ": " + r.added + " new, " + r.updated + " updated");
+    }
+    if (t.dataset.wfilter) { meta.filter = t.dataset.wfilter; saveMeta(); return render(); }
+    if (t.dataset.wchip) { var c = CHIPS[+t.dataset.wchip]; return askAI(c[1]); }
+    if (t.dataset.wclear) { ui.ai = null; return render(); }
+    if (t.dataset.wcopy || t.dataset.wcopyn) {
+      var a = ui.ai, txt2 = a.answer + (a.patients.length ? "\n\n" + a.patients.map(function (x) { return x.ref + ": " + x.note; }).join("\n") : "");
+      if (t.dataset.wcopyn) txt2 = txt2.replace(/\bP(\d+)\b/g, function (m) { return a.map[m] ? shortName(a.map[m]) : m; });
+      (navigator.clipboard ? navigator.clipboard.writeText(txt2) : Promise.reject()).then(function () { toast("Copied"); }, function () { toast("Couldn't copy"); });
+      return;
+    }
+    if ((el = t.closest("[data-wdcid]"))) { var q = W.patients[el.dataset.wdcid]; q.status = "discharged"; q.dischargedAt = Date.now(); q.missing = false; q.t = Date.now(); save(); return render(); }
+    if ((el = t.closest("[data-wkeep]"))) { var k = W.patients[el.dataset.wkeep]; k.missing = false; k.t = Date.now(); save(); return render(); }
+    if (t.dataset.wwipe) { if (!confirm("Delete every ward patient on this device?")) return; W.patients = {}; save(); return render(); }
+    if (!p) return;
+    if (t.dataset.wdc) { p.status = "discharged"; p.dischargedAt = Date.now(); p.missing = false; p.t = Date.now(); save(); toast("Moved to Discharged"); return render(); }
+    if (t.dataset.wreadmit) { p.status = "active"; delete p.dischargedAt; p.t = Date.now(); save(); return render(); }
+    if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " from the ward list?")) return; delete W.patients[p.id]; save(); return render(); }
+    if (t.dataset.wask) { var qq = prompt("Ask about " + shortName(p) + ":", "What should I do today for this patient, and is anything missing before surgery?"); if (qq) askAI(qq, p.id); return; }
+    if (t.dataset.wlog) {
+      var s = surgical(p), d = latest(p).day;
+      if (window.OrthoLensCaseFill) window.OrthoLensCaseFill({ dx: otOf(d, "A").join(", "), tx: s.plan.replace(/^pro\s+/i, "") });
+      return;
+    }
+  }
+  function onChange(e) {
+    var t = e.target, card = t.closest(".wcard"), p = card ? W.patients[card.dataset.pid] : null;
+    if (t.id === "wdSort") { meta.sort = t.value; saveMeta(); return render(); }
+    if (t.id === "wdLang") { meta.lang = t.checked ? "id" : ""; return saveMeta(); }
+    if (t.id === "wdRet") { meta.retention = +t.value; return saveMeta(); }
+    if (t.id === "wdSync") {
+      if (t.checked && !confirm("Sync ward patients (names, RM numbers, clinical notes) to your private GitHub repository? Only do this if your hospital allows it.")) { t.checked = false; return; }
+      meta.sync = t.checked; saveMeta();
+      if (window.OrthoLensSync && OrthoLensSync.setWard) OrthoLensSync.setWard(meta.sync);
+      return;
+    }
+    if (!p) return;
+    if (t.dataset.wtodo != null) { p.todos[+t.dataset.wtodo].done = t.checked; p.t = Date.now(); save(); return render(); }
+    if (t.dataset.wnote) { p.note = t.value; p.t = Date.now(); save(); }
+  }
+  function onKey(e) {
+    var t = e.target;
+    if (e.key === "Enter" && t.dataset && t.dataset.wnew) {
+      e.preventDefault();
+      var card = t.closest(".wcard"), p = W.patients[card.dataset.pid], v = t.value.trim(); if (!v) return;
+      p.todos.push({ k: todoKey(v), text: v, by: "", done: false, mine: true }); p.t = Date.now(); save(); render();
+      var nx = root.querySelector('.wcard[data-pid="' + CSS.escape(p.id) + '"] [data-wnew]'); if (nx) nx.focus();
+    }
+  }
+
+  function init() {
+    root = document.getElementById("wardRoot"); if (!root) return;
+    root.addEventListener("click", onClick);
+    root.addEventListener("change", onChange);
+    root.addEventListener("keydown", onKey);
+    root.addEventListener("submit", function (e) { if (e.target.id === "wdAsk") { e.preventDefault(); var q = $("#wdQ", root).value.trim(); if (q) askAI(q); } });
+    load(render);
+    window.addEventListener("ortholens-synced", function () { load(render); });
+  }
+
+  window.OrthoLensWard = {
+    render: function () { if (root) render(); },
+    // From the ✨ bar: "ward: who is ready for surgery?"
+    ask: function (q) { q = String(q || "").replace(/^\s*(ward|bangsal|pasien|inpatients?|rawat\s*inap)\s*[:\-–]?\s*/i, "").trim(); if (q) askAI(q); else render(); },
+    importText: function (txt, date) { var r = importReport(txt, date || today()); render(); return r; },
+    summary: function () { var a = active(); return { n: a.length, preop: a.filter(function (p) { return surgical(p).plan; }).length, flags: a.filter(function (p) { return flagsFor(p).length; }).length, last: meta.lastImport }; },
+    _parse: parseReport, _deid: function () { return deidentify(active()); }, _flags: function (id) { return flagsFor(W.patients[id]); }, _surg: function (id) { return surgical(W.patients[id]); }, _all: function () { return W.patients; }
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();

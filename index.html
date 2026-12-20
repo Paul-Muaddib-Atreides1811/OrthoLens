@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.5.0";</script>
+  <script>window.ORTHOLENS_VERSION = "2.6.0";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens</title>
@@ -31,6 +31,7 @@
       <button data-tab="today"><i>🏠</i> <span>Today</span></button>
       <button data-tab="ref" class="on"><i>📖</i> <span>Reference</span></button>
       <button data-tab="study"><i>🎯</i> <span>Study</span></button>
+      <button data-tab="ward"><i>🛏</i> <span>Ward</span></button>
       <button data-tab="log"><i>🗂</i> <span>Cases</span></button>
       <button data-tab="set" title="Settings"><i>⚙</i> <span class="setlbl">Settings</span></button>
     </nav>
@@ -74,6 +75,7 @@
     </section>
 
     <!-- Case log -->
+    <section id="ward" class="tab"><div id="wardRoot"></div></section>
     <section id="log" class="tab">
       <div class="warn">Don't enter patient identifiers (names, MRN, DOB). Entries stay on your devices (and in your private sync repository if cloud sync is on).</div>
       <form id="logForm" class="grid" autocomplete="off">
@@ -169,6 +171,7 @@
   <script src="sidepanel.js"></script>
   <script src="library.js"></script>
   <script src="today.js"></script>
+  <script src="ward.js"></script>
   <script src="sync.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 /* OrthoLens phone app: keeps the app's own files offline. AI requests and other sites are never cached. */
-var CACHE = "ortholens-2.5.0";
+var CACHE = "ortholens-2.6.0";
 var FILES = [
  "./",
  "ai.js",
@@ -38,7 +38,8 @@ var FILES = [
  "vendor/pdfjs/LICENSE",
  "vendor/pdfjs/README.txt",
  "vendor/pdfjs/pdf.min.mjs",
- "vendor/pdfjs/pdf.worker.min.mjs"
+ "vendor/pdfjs/pdf.worker.min.mjs",
+ "ward.js"
 ];
 
 self.addEventListener("install", function (e) {

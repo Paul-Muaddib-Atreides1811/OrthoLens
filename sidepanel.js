@@ -32,7 +32,7 @@
 
   /* ---------- Tabs ---------- */
   // Five tabs; Reference holds Cards + Calculators, Study holds MCQ + Flashcards.
-  var GROUP = { ref: "ref", calc: "ref", mcq: "study", quiz: "study", today: "today", log: "log", set: "set" };
+  var GROUP = { ref: "ref", calc: "ref", mcq: "study", quiz: "study", today: "today", ward: "ward", log: "log", set: "set" };
   var SUBS = { ref: [["ref", "📖 Cards"], ["calc", "🧮 Calculators"]], study: [["mcq", "🎯 MCQ"], ["quiz", "🃏 Flashcards"]] };
   var lastSub = { ref: "ref", study: "mcq" };
   function showTab(name) {
@@ -51,6 +51,7 @@
     if (name === "quiz") renderQuiz();
     if (name === "mcq" && window.OrthoLensMCQ) OrthoLensMCQ.show();
     if (name === "today" && window.OrthoLensToday) OrthoLensToday.render();
+    if (name === "ward" && window.OrthoLensWard) OrthoLensWard.render();
     window.scrollTo(0, 0);
   }
   window.OrthoLensShowTab = showTab;
@@ -323,6 +324,11 @@
       $("#askHint").hidden = true; $("#askInput").value = "";
       return OrthoLensLibrary.addCurrentPage();
     }
+    // "ward: who is ready for surgery?" → Ward tab AI
+    if (/^\s*(ward|bangsal|pasien|inpatients?|rawat\s*inap)\b/i.test(text) && window.OrthoLensWard) {
+      $("#askHint").hidden = true; $("#askInput").value = "";
+      showTab("ward"); return OrthoLensWard.ask(text);
+    }
     var p = OrthoLensMCQ.parseAsk(text);
     if (p.lookup) return lookup(p.topic || text);
     showTab("mcq");
@@ -333,7 +339,7 @@
   $("#askForm").addEventListener("submit", function (e) { e.preventDefault(); runAsk($("#askInput").value); });
   // Suggest the topic of the page open next to the panel (e.g. an Orthobullets article).
   var TEMPLATES = [["✨ Questions", "10 questions about "], ["💬 Ask", "what do my books say about "], ["📝 Summary", "summarize "],
-    ["📋 Prep", "prep for "], ["🖼 X-ray Qs", "5 x-ray questions about "]];
+    ["📋 Prep", "prep for "], ["🖼 X-ray Qs", "5 x-ray questions about "], ["🛏 Ward", "ward: "]];
   function askHints() {
     if (!window.OrthoLensMCQ || $("#askInput").value.trim()) { $("#askHint").hidden = true; return; }
     var hint = $("#askHint");
@@ -644,6 +650,14 @@
   }
   $$("[data-cmode]").forEach(function (b) { b.addEventListener("click", function () { setCaseMode(b.dataset.cmode); (caseMode === "custom" ? form.elements.dx : form.elements.procedure).focus(); }); });
   setCaseMode(caseMode);
+  // Ward → "Log as case": fill the custom form (no patient identifiers are copied).
+  window.OrthoLensCaseFill = function (o) {
+    showTab("log"); setCaseMode("custom");
+    form.elements.dx.value = o.dx || ""; form.elements.tx.value = o.tx || ""; catTouched = false; guessCat();
+    form.elements.date.value = localDate();
+    form.elements.dx.focus();
+    toast("Filled from the ward: check it, then Add case");
+  };
   function pastValues(get) {
     var seen = {}, out = [];
     S.cases.slice().reverse().forEach(function (c) { (get(c) || []).forEach(function (v) { v = String(v || "").trim(); var k = v.toLowerCase(); if (v && !seen[k]) { seen[k] = 1; out.push(v); } }); });

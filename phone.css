@@ -49,3 +49,7 @@ html.phone { -webkit-text-size-adjust: 100%; }
 .phone .sugg small { font-size: 12px; }
 .phone #logForm button[type=submit], .phone #logRepeat { min-height: 46px; }
 .phone .casemode button { min-height: 40px; font-size: 13px; }
+.phone .wtodo li { padding: 6px 0; font-size: 15px; }
+.phone .wtodo input[type=checkbox] { width: 20px; height: 20px; margin-top: 1px; }
+.phone .wdetail p, .phone .wdx { font-size: 14px; }
+.phone .wcard { padding: 12px; }
