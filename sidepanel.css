@@ -572,3 +572,7 @@ html[data-tab="ward"] #askForm, html[data-tab="ward"] #askHint { display: none; 
 .wvcap { color: #aaa; font-size: 12px; text-align: center; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
 .wstat.ok b { color: var(--ok); }
 .wquick .wqundo { font-size: 12.5px; color: var(--muted); }
+.case .casebtns { display: flex; gap: 4px; align-items: flex-start; }
+.case.editing { outline: 2px solid var(--accent); border-radius: 8px; }
+.editnote { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+#logForm.editing { box-shadow: 0 0 0 2px var(--accent); border-radius: 10px; padding: 6px; }

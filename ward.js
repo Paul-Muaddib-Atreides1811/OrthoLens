@@ -221,7 +221,7 @@
     return { plan: planTxt, post: !!post && !pro, opDate: date ? isoFrom(date) : "" };
   }
   // Quick actions (one patient or several), each with an undo.
-  function snap(p) { return { id: p.id, status: p.status, dischargedAt: p.dischargedAt, missing: p.missing, opDone: p.opDone, opWhat: p.opWhat, done: p.todos.map(function (t) { return t.done; }) }; }
+  function snap(p) { return { id: p.id, status: p.status, dischargedAt: p.dischargedAt, missing: p.missing, opDone: p.opDone, opWhat: p.opWhat, logged: p.logged, done: p.todos.map(function (t) { return t.done; }) }; }
   function markOp(list) {
     var undo = list.map(snap), d = today();
     list.forEach(function (p) {
@@ -236,7 +236,8 @@
   }
   // Diagnosis + tindakan for the case log (never the patient's name or RM).
   function caseOf(p) {
-    var d = latest(p).day, s = surgical(p);
+    var d = latest(p).day, s = surgical(p), prev = window.OrthoLensCaseGet && OrthoLensCaseGet(p.logCase);
+    if (prev) return { dx: prev.dx || "", tx: prev.tx || "", prev: true };
     return { dx: otOf(d, "A").join(", "), tx: String(s.what || s.plan || p.opWhat || "").replace(/^\s*pro\s+/i, "") };
   }
   function logSheet() {
@@ -244,7 +245,7 @@
     var roles = (window.OrthoLensCaseRoles && OrthoLensCaseRoles()) || ["Surgeon", "Assistant"], last = (window.OrthoLensCaseLastRole && OrthoLensCaseLastRole()) || roles[0];
     var rows = L.ids.map(function (id, i) {
       var p = W.patients[id]; if (!p) return ""; var c = caseOf(p);
-      return '<div class="wlrow"><label class="wlinc"><input type="checkbox" data-wlinc="' + i + '" checked> <b>' + esc(shortName(p)) + '</b> <small>(nama tidak ikut ke log)</small></label>' +
+      return '<div class="wlrow"><label class="wlinc"><input type="checkbox" data-wlinc="' + i + '" checked> <b>' + esc(shortName(p)) + '</b> <small>(nama tidak ikut ke log' + (c.prev ? '; sudah ada di log, akan diperbarui, tidak dobel' : '') + ')</small></label>' +
         '<label class="stack">Diagnosis<input data-wldx="' + i + '" value="' + esc(c.dx) + '"></label>' +
         '<label class="stack">Tindakan<input data-wltx="' + i + '" value="' + esc(c.tx) + '"></label></div>';
     }).join("");
@@ -261,11 +262,11 @@
       var p = W.patients[id], inc = box.querySelector('[data-wlinc="' + i + '"]'); if (!p || !inc || !inc.checked) return;
       var dx = box.querySelector('[data-wldx="' + i + '"]').value.trim(), tx = box.querySelector('[data-wltx="' + i + '"]').value.trim();
       if (!dx && !tx) return;
-      out.push({ dx: dx, tx: tx, role: role, date: date }); done.push(p);
+      out.push({ dx: dx, tx: tx, role: role, date: date, id: p.logCase }); done.push(p);
     });
     if (!out.length) { ui.logSheet = null; return render(); }
     var n = window.OrthoLensCaseAdd(out);
-    done.forEach(function (p) { p.logged = date; p.t = Date.now(); }); save();
+    done.forEach(function (p, i) { p.logged = date; if (out[i].id) p.logCase = out[i].id; p.t = Date.now(); }); save();
     ui.logSheet = null; render(); toast(n + " kasus dicatat ke log");
   }
   function discharge(list) {
@@ -281,7 +282,7 @@
     if (!ui.undo) return;
     ui.undo.items.forEach(function (u) {
       var p = W.patients[u.id]; if (!p) return;
-      ["status", "dischargedAt", "missing", "opDone", "opWhat"].forEach(function (k) { if (u[k] === undefined) delete p[k]; else p[k] = u[k]; });
+      ["status", "dischargedAt", "missing", "opDone", "opWhat", "logged"].forEach(function (k) { if (u[k] === undefined) delete p[k]; else p[k] = u[k]; });
       p.todos.forEach(function (t, i) { if (i < u.done.length) t.done = u.done[i]; });
       p.t = Date.now();
     });
@@ -901,7 +902,7 @@
     if ((el = t.closest("[data-wpromote]"))) { var pt = p.todos[+el.dataset.wpromote]; pt.mine = true; pt.done = false; p.t = Date.now(); save(); toast("Added to to-do"); return render(); }
     if (t.dataset.wdc) { discharge([p]); return render(); }
     if (t.dataset.wopdone) { markOp([p]); return render(); }
-    if (t.dataset.wopundo) { setUndo(shortName(p) + ": tanda sudah op dibatalkan (kembali ke Pre-op)", [snap(p)]); ui.stay = ui.stay || {}; ui.stay[p.id] = 1; delete p.opDone; delete p.opWhat; p.t = Date.now(); save(); return render(); }
+    if (t.dataset.wopundo) { setUndo(shortName(p) + ": tanda sudah op dibatalkan (kembali ke Pre-op)", [snap(p)]); ui.stay = ui.stay || {}; ui.stay[p.id] = 1; delete p.opDone; delete p.opWhat; delete p.logged; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wimg) { ui.imgFor = p.id; var fi = $("#wdImgIn", root); fi.value = ""; fi.click(); return; }
     if (t.dataset.wreadmit) { p.status = "active"; delete p.dischargedAt; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " (and their photos) from the ward list?")) return; delImgsOf([p.id]); delete W.patients[p.id]; save(); return render(); }

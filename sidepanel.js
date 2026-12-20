@@ -658,7 +658,14 @@
       var txt = (o.dx || "") + " " + (o.tx || ""), cat = "";
       for (var k = 0; k < CAT_GUESS.length; k++) if (CAT_GUESS[k][0].test(txt)) { cat = CAT_GUESS[k][1]; break; }
       var last = S.cases[S.cases.length - 1] || {};
-      S.cases.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + i, date: o.date || localDate(), role: o.role || last.role || "Surgeon",
+      var ex = o.id && S.cases.filter(function (c) { return c.id === o.id; })[0];
+      if (ex) { // same patient logged before (op mark cancelled and set again): update, don't duplicate
+        ex.date = o.date || ex.date; ex.role = o.role || ex.role; ex.dx = o.dx || ""; ex.tx = o.tx || "";
+        ex.procedure = o.dx && o.tx ? o.dx + " pro " + o.tx : o.dx || o.tx; if (cat) ex.category = cat; ex.t = Date.now();
+        n++; return;
+      }
+      o.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + i;
+      S.cases.push({ id: o.id, date: o.date || localDate(), role: o.role || last.role || "Surgeon",
         procedure: o.dx && o.tx ? o.dx + " pro " + o.tx : o.dx || o.tx, cpt: "", category: cat || "Other", attending: "", site: last.site || "", rotation: last.rotation || "", notes: "",
         custom: true, dx: o.dx || "", tx: o.tx || "", src: "ward" });
       n++;
@@ -666,6 +673,7 @@
     if (n) { saveCases(); renderCases(); }
     return n;
   };
+  window.OrthoLensCaseGet = function (id) { return id ? S.cases.filter(function (c) { return c.id === id; })[0] : null; };
   window.OrthoLensCaseRoles = function () { return Array.prototype.map.call(form.elements.role.options, function (o) { return o.value; }); };
   window.OrthoLensCaseLastRole = function () { var c = S.cases[S.cases.length - 1]; return c && c.role; };
   window.OrthoLensCaseFill = function (o) {
@@ -786,12 +794,12 @@
     });
     $("#logList").innerHTML = list.length ? list.map(function (c) {
       var title = c.custom && c.dx && c.tx ? esc(c.dx) + ' <i class="pro">pro</i> <strong>' + esc(c.tx) + "</strong>" : "<strong>" + esc(c.procedure) + "</strong>";
-      return '<div class="case"><div>' + title + (c.cpt ? " · " + esc(c.cpt) : "") + (c.custom ? ' <span class="ctag">custom</span>' : "") +
+      return '<div class="case' + (c.id === editId ? ' editing' : '') + '"><div>' + title + (c.cpt ? " · " + esc(c.cpt) : "") + (c.custom ? ' <span class="ctag">custom</span>' : "") +
         '<div class="m">' + esc(c.date) + " · " + esc(c.role) + (c.category ? " · " + esc(c.category) : "") +
         (c.attending ? " · " + esc(c.attending) : "") + (c.rotation ? " · " + esc(c.rotation) : "") + "</div>" +
         (c.notes ? '<div class="m">' + esc(c.notes) + "</div>" : "") +
         '<div class="caseai"><button class="link" data-caseq="' + c.id + '">✨ 5 questions on this</button><button class="link" data-caseprep="' + c.id + '">📋 Prep sheet</button></div>' +
-        '</div><button title="Delete" aria-label="Delete case" data-del="' + c.id + '">✕</button></div>';
+        '</div><span class="casebtns"><button title="Edit" aria-label="Edit case" data-edit="' + c.id + '">✏️</button><button title="Delete" aria-label="Delete case" data-del="' + c.id + '">✕</button></span></div>';
     }).join("") : '<div class="empty">' + (S.cases.length ? "No cases match." : "No cases yet.") + "</div>";
     if ($("#logSummary").open) renderSummary();
   }
@@ -803,10 +811,21 @@
     var fd = new FormData(form);
     var c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
     FIELDS.forEach(function (f) { c[f] = String(fd.get(f) || "").trim(); });
+    if (editId) c.id = editId;
     if (caseMode === "custom") {
       c.custom = true; c.dx = String(fd.get("dx") || "").trim(); c.tx = String(fd.get("tx") || "").trim(); c.cpt = "";
       if (!c.dx && !c.tx) { form.elements.tx.focus(); return toast("Enter the diagnosis and tindakan"); }
       c.procedure = c.dx && c.tx ? c.dx + " pro " + c.tx : c.dx || c.tx;
+    }
+    if (editId) {
+      var at = S.cases.findIndex(function (x) { return x.id === editId; });
+      if (at !== -1) {
+        var old = S.cases[at], upd = Object.assign({}, old, c, { t: Date.now() });
+        if (!c.custom) { delete upd.custom; delete upd.dx; delete upd.tx; }
+        S.cases[at] = upd;
+      }
+      endEdit(); saveCases(); renderCases(); toast("Kasus diperbarui");
+      return;
     }
     S.cases.push(c); saveCases(); renderCases();
     catTouched = false;
@@ -827,10 +846,40 @@
   });
 
   $("#logList").addEventListener("click", function (e) {
+    var eb = e.target.closest("[data-edit]");
+    if (eb) return startEdit(eb.dataset.edit);
     var id = e.target.dataset.del;
     if (!id || !confirm("Delete this case?")) return;
+    if (id === editId) endEdit();
     S.cases = S.cases.filter(function (c) { return c.id !== id; }); saveCases(); renderCases();
   });
+
+  /* Edit a saved case: load it into the form; the submit button saves it in place. */
+  var editId = null, addBtn = form.querySelector('button[type=submit]');
+  var cancelBtn = document.createElement("button"); cancelBtn.type = "button"; cancelBtn.id = "logCancelEdit"; cancelBtn.textContent = "Batal edit"; cancelBtn.hidden = true;
+  addBtn.parentNode.insertBefore(cancelBtn, $("#logRepeat"));
+  var editNote = document.createElement("div"); editNote.className = "full editnote"; editNote.hidden = true;
+  form.insertBefore(editNote, form.firstChild);
+  function startEdit(id) {
+    var c = S.cases.filter(function (x) { return x.id === id; })[0]; if (!c) return;
+    editId = id;
+    setCaseMode(c.custom ? "custom" : "cpt");
+    FIELDS.forEach(function (f) { if (form.elements[f]) form.elements[f].value = c[f] || ""; });
+    if (c.custom) { form.elements.dx.value = c.dx || ""; form.elements.tx.value = c.tx || ""; }
+    if (c.category) form.elements.category.value = c.category;
+    catTouched = true;
+    addBtn.textContent = "💾 Simpan perubahan"; cancelBtn.hidden = false; $("#logRepeat").hidden = true;
+    editNote.hidden = false; editNote.textContent = "✏️ Mengedit kasus " + (c.date || "") + " — ubah lalu tekan Simpan perubahan.";
+    form.classList.add("editing"); renderCases();
+    var head = document.querySelector("header"), y = editNote.getBoundingClientRect().top + window.scrollY - (head ? head.getBoundingClientRect().bottom : 0) - 12;
+    window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+  }
+  function endEdit() {
+    editId = null; form.reset(); form.elements.date.value = localDate(); catTouched = false;
+    addBtn.textContent = "Add case"; cancelBtn.hidden = true; $("#logRepeat").hidden = false;
+    editNote.hidden = true; form.classList.remove("editing");
+  }
+  cancelBtn.addEventListener("click", function () { endEdit(); renderCases(); });
 
   function download(name, text, type) {
     // In the iPhone app, open the share sheet (AirDrop, Files, iCloud Drive, WhatsApp...).
