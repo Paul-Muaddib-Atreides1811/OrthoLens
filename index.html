@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.12.1";</script>
+  <script>window.ORTHOLENS_VERSION = "2.13.0";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens</title>
@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="phone.css">
 </head>
 <body>
+  <script src="splash.js"></script>
   <header>
     <div class="brand"><img src="icons/icon48.png" alt=""> <span><span class="o">Ortho</span><span class="l">Lens</span></span><small>ORTHOPEDIC REFERENCE</small></div>
     <form id="askForm" class="askbar" autocomplete="off">
@@ -129,6 +130,8 @@
         <button data-zoom="0.92">S</button><button data-zoom="1">M</button><button data-zoom="1.12">L</button><button data-zoom="1.25">XL</button>
         <button class="link ext-only" id="showKeys">⌨ Keyboard shortcuts</button>
       </div>
+      <div class="row introrow"><button id="introPlay">▶ Play intro</button>
+        <label class="opt"><input type="checkbox" id="introEvery"> Show intro every time the app opens</label></div>
 
       <div class="ext-only">
       <h3>Highlight popup</h3>

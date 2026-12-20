@@ -1,5 +1,5 @@
 /* OrthoLens phone app: keeps the app's own files offline. AI requests and other sites are never cached. */
-var CACHE = "ortholens-2.12.1";
+var CACHE = "ortholens-2.13.0";
 var FILES = [
  "./",
  "ai.js",
@@ -18,6 +18,8 @@ var FILES = [
  "icons/icon32.png",
  "icons/icon48.png",
  "icons/icon512.png",
+ "icons/intro-end.jpg",
+ "icons/intro.mp4",
  "icons/logo.png",
  "icons/maskable512.png",
  "index.html",
@@ -33,6 +35,7 @@ var FILES = [
  "phone.css",
  "sidepanel.css",
  "sidepanel.js",
+ "splash.js",
  "sync.js",
  "today.js",
  "vendor/pdfjs/LICENSE",
@@ -53,6 +56,7 @@ self.addEventListener("activate", function (e) {
 self.addEventListener("fetch", function (e) {
   var req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  if (/\.mp4$/i.test(new URL(req.url).pathname)) return; // video uses range requests: let the browser handle it
   // Network first: a new version shows on the next open. The saved copy is used only offline.
   e.respondWith(fetch(req, { cache: "no-cache" }).then(function (res) {
     if (res && res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req, copy); }); }
