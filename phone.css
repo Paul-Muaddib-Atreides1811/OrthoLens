@@ -88,3 +88,5 @@ html.phone { -webkit-text-size-adjust: 100%; }
 .phone .wcard.compact.shut .wtags { margin-top: 4px; }
 .phone .cmonth > summary { font-size: 15px; min-height: 40px; align-items: center; }
 .phone .wquick .wqplan { min-width: 48px; min-height: 40px; font-size: 18px; }
+.phone .wdsbox input { font-size: 16px; min-height: 44px; }
+.phone .wdschips .chip { min-height: 40px; }

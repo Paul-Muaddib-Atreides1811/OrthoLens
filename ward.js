@@ -259,6 +259,50 @@
       '<label class="stack">Tanggal operasi<input type="date" id="wlDate" max="' + today() + '" value="' + esc(L.date) + '"></label></div>' +
       '<div class="row"><button class="primary" data-wlsave="1">Simpan ke log</button><button data-wlclose="1">Nanti saja</button></div></div></div>';
   }
+  /* Date sheet: pick the planned or the done operation date; nothing is saved until "Simpan". */
+  function addDays(n) { var d = new Date(today() + "T00:00:00"); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function dateSheet() {
+    var D = ui.dateSheet; if (!D) return "";
+    var p = W.patients[D.pid]; if (!p) { ui.dateSheet = null; return ""; }
+    var s = surgical(p), plan = D.kind === "plan";
+    var val = plan ? (s.post ? "" : s.opDate || "") : (s.done || today());
+    var chips = plan ? [["Hari ini", 0], ["Besok", 1], ["Lusa", 2], ["+3 hari", 3], ["+7 hari", 7]] : [["Hari ini", 0], ["Kemarin", -1], ["2 hari lalu", -2], ["3 hari lalu", -3]];
+    var what = plan ? (p.opPlan && p.opPlan.what) || (!s.post ? String(s.plan || "").replace(/^\s*pro\s+/i, "").replace(/^rencana operasi$/, "") : "") : "";
+    return '<div class="overlay wdsheet"><div class="wlbox wdsbox" role="dialog" aria-label="' + (plan ? "Jadwal operasi" : "Tanggal operasi") + '">' +
+      '<h3>' + (plan ? "🗓 Jadwal operasi" : "📅 Tanggal operasi (POD)") + '</h3><p class="muted">' + esc(shortName(p)) + (plan && s.post ? ' · sudah post-op: ini operasi baru' : '') + '</p>' +
+      '<label class="stack">Tanggal<input type="date" id="wdsDate" value="' + esc(val) + '"' + (plan ? '' : ' max="' + today() + '"') + '></label>' +
+      '<div class="chips wdschips">' + chips.map(function (c) { var v = addDays(c[1]); return '<button class="chip' + (v === val ? " on" : "") + '" data-wds="pick" data-v="' + v + '">' + c[0] + ' <small>' + esc(fmtDate(v)) + '</small></button>'; }).join("") + '</div>' +
+      (plan ? '<label class="stack">Rencana tindakan <small class="muted">(boleh kosong)</small><input id="wdsWhat" value="' + esc(what) + '" placeholder="mis. ORIF plate" autocapitalize="off"></label>' : '') +
+      '<div class="row"><button class="primary" data-wds="save">Simpan</button>' + (plan && p.opPlan ? '<button class="danger" data-wds="clear">Hapus jadwal</button>' : '') + '<button data-wds="cancel">Batal</button></div></div></div>';
+  }
+  function dateSheetAct(act, el) {
+    var D = ui.dateSheet, box = root.querySelector(".wdsbox"); if (!D || !box) return;
+    var p = W.patients[D.pid]; if (!p) { ui.dateSheet = null; return render(); }
+    var inp = $("#wdsDate", box);
+    if (act === "pick") { inp.value = el.dataset.v; Array.prototype.forEach.call(box.querySelectorAll("[data-wds=pick]"), function (b) { b.classList.toggle("on", b === el); }); return; }
+    if (act === "cancel") { ui.dateSheet = null; return render(); }
+    if (act === "clear") { setUndo(shortName(p) + ": jadwal operasi dihapus", [snap(p)]); delete p.opPlan; p.t = Date.now(); save(); ui.dateSheet = null; return render(); }
+    var v = inp.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { inp.focus(); return toast("Pilih tanggal dulu"); }
+    var u0 = [snap(p)], s0 = surgical(p);
+    if (D.kind === "done") {
+      if (v > today()) v = today();
+      p.opDone = v; p.t = Date.now(); save(); ui.dateSheet = null;
+      setUndo(shortName(p) + ": tanggal operasi " + fmtDate(v) + " (POD " + pod(v) + ")", u0);
+      return render();
+    }
+    var newOp = !!(p.opPlan && p.opPlan.newOp);
+    if (s0.post && p.opDone) {
+      if (!confirm(shortName(p) + " sudah ditandai post-op. Jadwalkan operasi baru?")) return;
+      newOp = true; delete p.opDone; delete p.opWhat; delete p.logged;
+    }
+    var what = ($("#wdsWhat", box).value || "").trim().replace(/^pro\s+/i, "");
+    p.opPlan = { date: v, what: what }; if (newOp) p.opPlan.newOp = true;
+    p.t = Date.now(); save(); ui.dateSheet = null;
+    var din = daysBetween(today(), v);
+    setUndo(shortName(p) + ": rencana operasi " + fmtDate(v) + (din > 1 ? " (" + din + " hari lagi)" : din === 1 ? " (besok)" : din === 0 ? " (hari ini)" : ""), u0);
+    render();
+  }
   function saveLogSheet() {
     var L = ui.logSheet, box = root.querySelector(".wlbox"); if (!L || !box) return;
     var role = $("#wlRole", box).value, date = $("#wlDate", box).value || today(), out = [], done = [];
@@ -733,9 +777,9 @@
       '<div class="whead"' + (ui.select ? '' : compact ? ' data-wexp="' + esc(p.id) + '" aria-expanded="' + !!mid + '"' : ' data-wtoggle="' + esc(p.id) + '"') + '>' + sel + '<div class="wname"><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, String(p.age || "").replace(/\s*tahun|\s*th\.?$/i, " th")].filter(Boolean).join(" · ")) + '</small>' +
       '<div class="wsub">' + esc(p.room || p.ward || "") + (p.mrn ? ' · RM ' + esc(p.mrn) : '') + ' · day ' + (daysBetween(p.first, today()) + 1) + '</div></div>' +
       '<span class="wcount' + (nTask ? "" : " ok") + '">' + (nTask ? nTask + '<small> to do</small>' : '✓') + '</span>' + (compact && !ui.select ? '<span class="wchev" aria-hidden="true">' + (mid ? "▴" : "▾") + '</span>' : '') + '</div>';
-    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (p.logged ? '<span class="wtag logged">📝 di log</span>' : '') + (imgsOf(p.id).length ? '<button class="wtag wimgtag" data-wtoggle="' + esc(p.id) + '">📷 ' + imgsOf(p.id).length + '</button>' : '') + (s.post ? (s.done ? '<label class="wtag post wpod" title="Ketuk untuk ganti tanggal operasi">✅ POD ' + pod(s.done) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') + ' <small>📅 ' + esc(fmtDate(s.done)) + '</small><input type="date" class="wopdate" data-wopdate="1" max="' + today() + '" value="' + esc(s.done) + '" aria-label="Tanggal operasi"></label>' : '<span class="wtag post">post-op</span>') : '') +
-      (s.opDate ? '<label class="wtag date wpick' + (opIn < 0 ? ' late' : opIn === 0 ? ' now' : '') + '" title="Ketuk untuk ganti / hapus jadwal operasi">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn > 1 ? " · " + opIn + " hari lagi" : opIn === 1 ? " · besok" : opIn === 0 ? " · hari ini" : " · lewat " + (-opIn) + " hari, sudah op?") +
-        '<input type="date" class="wopdate" data-wplan="1" value="' + esc(s.opDate) + '" aria-label="Tanggal rencana operasi"></label>' : '') +
+    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (p.logged ? '<span class="wtag logged">📝 di log</span>' : '') + (imgsOf(p.id).length ? '<button class="wtag wimgtag" data-wtoggle="' + esc(p.id) + '">📷 ' + imgsOf(p.id).length + '</button>' : '') + (s.post ? (s.done ? '<button class="wtag post wpod" data-wdate="done" title="Ketuk untuk ganti tanggal operasi">✅ POD ' + pod(s.done) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') + ' <small>📅 ' + esc(fmtDate(s.done)) + '</small></button>' : '<span class="wtag post">post-op</span>') : '') +
+      (s.opDate ? '<button class="wtag date' + (opIn < 0 ? ' late' : opIn === 0 ? ' now' : '') + '" data-wdate="plan" title="Ketuk untuk ganti / hapus jadwal operasi">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn > 1 ? " · " + opIn + " hari lagi" : opIn === 1 ? " · besok" : opIn === 0 ? " · hari ini" : " · lewat " + (-opIn) + " hari, sudah op?") +
+        '</button>' : '') +
       (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') +
       f.map(function (x, k) { return k < lim || open ? flagHtml(x) : flagHtml(x).replace('class="wflag', 'class="wflag wx'); }).join("") +
       (f.length > lim && !open ? '<button class="wtag wplus" ' + (mid ? 'data-wtoggle' : 'data-wexp') + '="' + esc(p.id) + '">+' + (f.length - lim) + '</button>' : '');
@@ -778,7 +822,7 @@
     }
     var quick = p.status === "discharged" ? '<button data-wreadmit="1">↩ Aktif lagi</button>' :
       (s.post && s.done ? '<button class="wq2 wqundo" data-wopundo="1" title="Hapus tanda sudah op (kembali ke Pre-op)">↩ Batal tanda op</button>' : !s.post ? '<button class="wq1" data-wopdone="1">✅ Sudah op/tindakan</button>' : '') + '<button class="wq3" data-wdc="1">🏠 Pulang</button>';
-    var planBtn = p.status !== "discharged" && !s.opDate ? '<label class="wq4 wpick wqplan" title="Jadwalkan operasi" aria-label="Jadwalkan operasi">🗓<input type="date" class="wopdate" data-wplan="1" min="' + today() + '" aria-label="Tanggal rencana operasi"></label>' : '';
+    var planBtn = p.status !== "discharged" && !s.opDate ? '<button class="wq4 wqplan" data-wdate="plan" title="Jadwalkan operasi" aria-label="Jadwalkan operasi">🗓</button>' : '';
     if (!ui.select) h += '<div class="wquick">' + quick + planBtn + '<button class="wq4" data-wimg="1" aria-label="Tambah foto rontgen" title="Tambah foto rontgen">📷</button></div>';
     h += '<button class="link wmore" data-wtoggle="' + esc(p.id) + '">' + (open ? "▲ Less" : "▼ Details, labs, imaging") + '</button></div>';
     return h;
@@ -864,7 +908,7 @@
       '<p class="muted tiny">The ward list is never in Export backup. Photos (📷) stay on this device only: never in backup, cloud sync or AI. On iPhone, keep a passcode/Face ID on the phone.</p>' +
       '<button class="danger" data-wwipe="1">Delete all ward data on this device</button></details>';
     h += '<input type="file" id="wdImgIn" accept="image/*" multiple hidden>';
-    h += logSheet();
+    h += logSheet() + dateSheet();
     root.innerHTML = h;
     var so = $("#wdSort", root); if (so) so.value = meta.sort;
     var hd = document.querySelector("header"); if (hd) root.style.setProperty("--whead", hd.offsetHeight + "px");
@@ -898,7 +942,8 @@
     }
     if (t.dataset.wundo) { doUndo(); return render(); }
     if (t.dataset.wlsave) return saveLogSheet();
-    if (t.classList && t.classList.contains("wopdate") && t.showPicker) { try { t.showPicker(); } catch (er) { /* iOS opens it natively */ } return; }
+    if ((el = t.closest("[data-wds]"))) return dateSheetAct(el.dataset.wds, el);
+    if (t.classList.contains("wdsheet") && e.target === t) { ui.dateSheet = null; return render(); }
     if (t.dataset.wlclose && (t.classList.contains("overlay") ? e.target === t : true)) { ui.logSheet = null; return render(); }
     if ((el = t.closest("[data-wthumb]"))) return openViewer(el.dataset.wpid, el.dataset.wthumb);
     if (t.closest(".wview")) return onViewer(e);
@@ -927,6 +972,7 @@
     if (t.dataset.wdc) { discharge([p]); return render(); }
     if (t.dataset.wopdone) { markOp([p]); return render(); }
     if (t.dataset.wopundo) { setUndo(shortName(p) + ": tanda sudah op dibatalkan (kembali ke Pre-op)", [snap(p)]); ui.stay = ui.stay || {}; ui.stay[p.id] = 1; delete p.opDone; delete p.opWhat; delete p.logged; p.t = Date.now(); save(); return render(); }
+    if ((el = t.closest("[data-wdate]"))) { ui.dateSheet = { pid: p.id, kind: el.dataset.wdate }; render(); return; }
     if (t.dataset.wimg) { ui.imgFor = p.id; var fi = $("#wdImgIn", root); fi.value = ""; fi.click(); return; }
     if (t.dataset.wreadmit) { p.status = "active"; delete p.dischargedAt; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " (and their photos) from the ward list?")) return; delImgsOf([p.id]); delete W.patients[p.id]; save(); return render(); }
@@ -940,33 +986,6 @@
   function onChange(e) {
     if (e.target.id === "wdImgIn") { var fl = Array.prototype.slice.call(e.target.files || []); if (ui.imgFor && fl.length) addImages(ui.imgFor, fl); return; }
     var t = e.target, card = t.closest(".wcard"), p = card ? W.patients[card.dataset.pid] : null;
-    if (t.dataset.wplan && p) {
-      var pv = t.value, s0 = surgical(p);
-      if (!pv) {
-        if (!p.opPlan) return render();
-        setUndo(shortName(p) + ": jadwal operasi dihapus", [snap(p)]); delete p.opPlan; p.t = Date.now(); save(); return render();
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(pv)) return render();
-      var u0 = [snap(p)], newOp = !!(p.opPlan && p.opPlan.newOp);
-      if (s0.post && p.opDone) {
-        newOp = true;
-        if (!confirm(shortName(p) + " sudah ditandai post-op. Jadwalkan operasi baru?")) return render();
-        delete p.opDone; delete p.opWhat; delete p.logged;
-      }
-      var what = p.opPlan && p.opPlan.what || "";
-      if (!s0.plan || s0.post) { var ans = prompt("Rencana tindakan untuk " + shortName(p) + "? (boleh dikosongkan)", what); if (ans != null) what = ans.trim().replace(/^pro\s+/i, ""); }
-      p.opPlan = { date: pv, what: what }; if (newOp) p.opPlan.newOp = true; p.t = Date.now(); save();
-      var din = daysBetween(today(), pv);
-      setUndo(shortName(p) + ": rencana operasi " + fmtDate(pv) + (din > 0 ? " (" + din + " hari lagi)" : din === 0 ? " (hari ini)" : ""), u0);
-      return render();
-    }
-    if (t.dataset.wopdate && p) {
-      var v = t.value;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return render();
-      if (v > today()) v = today();
-      setUndo(shortName(p) + ": tanggal operasi " + fmtDate(v) + " (POD " + pod(v) + ")", [snap(p)]);
-      p.opDone = v; p.t = Date.now(); save(); return render();
-    }
     if (t.id === "wdSort") { meta.sort = t.value; saveMeta(); return render(); }
     if (t.id === "wdLang") { meta.lang = t.checked ? "id" : ""; return saveMeta(); }
     if (t.id === "wdRet") { meta.retention = +t.value; return saveMeta(); }

@@ -602,3 +602,10 @@ html[data-tab="ward"] #askForm, html[data-tab="ward"] #askHint { display: none; 
 .wtag.date.now { font-weight: 700; }
 .wtag.date.late { border-color: var(--warn); color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .wquick .wqplan { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); padding: 6px 12px; }
+.wdsbox h3 { margin-bottom: 2px; }
+.wdsbox .stack { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.wdsbox .stack input { width: 100%; color: var(--fg); }
+.wdschips { flex-wrap: wrap; margin-top: 8px; }
+.wdschips .chip small { opacity: .75; }
+button.wtag { font: inherit; cursor: pointer; background: none; }
+button.wtag.post { font-weight: 600; }
