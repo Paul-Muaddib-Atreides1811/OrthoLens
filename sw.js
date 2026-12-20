@@ -2,7 +2,7 @@
  * Offline-first: the app opens at once from the copy saved on the phone. A new version downloads in the
  * background as one complete set, and is switched to on the next open (under the intro), so the app
  * never mixes files from two versions. */
-var CACHE = "ortholens-2.24.0";
+var CACHE = "ortholens-2.25.0";
 var FILES = [
  "./",
  "ai.js",
@@ -22,7 +22,9 @@ var FILES = [
  "icons/icon32.png",
  "icons/icon48.png",
  "icons/icon512.png",
- "icons/intro-mark.jpg",
+ "icons/intro-bone.webp",
+ "icons/intro-ring.webp",
+ "icons/intro-scalpel.webp",
  "icons/maskable512.png",
  "index.html",
  "lens.js",
