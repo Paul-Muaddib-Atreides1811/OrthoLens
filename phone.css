@@ -84,3 +84,6 @@ html.phone { -webkit-text-size-adjust: 100%; }
 .phone .wvbar input { font-size: 16px; }
 .phone .wvbar button { min-height: 40px; min-width: 44px; }
 .phone .case .casebtns button { min-width: 40px; min-height: 40px; font-size: 16px; }
+.phone .wtopbtns button { min-height: 40px; }
+.phone .wcard.compact.shut .wtags { margin-top: 4px; }
+.phone .cmonth > summary { font-size: 15px; min-height: 40px; align-items: center; }

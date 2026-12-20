@@ -6,7 +6,7 @@
 (function () {
   "use strict";
   var $ = function (s, r) { return (r || document).querySelector(s); };
-  var root = null, W = { patients: {} }, meta = { retention: 30, lang: "", filter: "all", sort: "ward", wardOrder: [] }, ui = { paste: false, open: {}, ai: null, busy: false, select: false, sel: {}, undo: null };
+  var root = null, W = { patients: {} }, meta = { retention: 30, lang: "", filter: "all", sort: "ward", wardOrder: [], compact: true }, ui = { paste: false, open: {}, mid: {}, aiOpen: false, ai: null, busy: false, select: false, sel: {}, undo: null };
   var DAY = 86400000;
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -725,16 +725,22 @@
     tasks.sort(function (a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }); // your own to-dos first
     var opIn = s.opDate ? daysBetween(today(), s.opDate) : null, nTask = tasks.filter(function (x) { return !x[0].done; }).length;
     var sel = ui.select ? '<input type="checkbox" class="wsel" data-wsel="' + esc(p.id) + '"' + (ui.sel[p.id] ? " checked" : "") + ' aria-label="Pilih">' : "";
-    var h = '<div class="wcard ' + triage(p) + (ui.select && ui.sel[p.id] ? " picked" : "") + (p.missing ? " missing" : "") + (open ? " open" : "") + '" data-pid="' + esc(p.id) + '">' +
-      '<div class="whead"' + (ui.select ? '' : ' data-wtoggle="' + esc(p.id) + '"') + '>' + sel + '<div class="wname"><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, String(p.age || "").replace(/\s*tahun|\s*th\.?$/i, " th")].filter(Boolean).join(" · ")) + '</small>' +
+    var compact = !!meta.compact, mid = !compact || ui.mid[p.id] || open;
+    var lim = mid ? 3 : 2;
+    var h = '<div class="wcard ' + triage(p) + (compact ? " compact" : "") + (compact && !mid ? " shut" : "") + (ui.select && ui.sel[p.id] ? " picked" : "") + (p.missing ? " missing" : "") + (open ? " open" : "") + '" data-pid="' + esc(p.id) + '">' +
+      '<div class="whead"' + (ui.select ? '' : compact ? ' data-wexp="' + esc(p.id) + '" aria-expanded="' + !!mid + '"' : ' data-wtoggle="' + esc(p.id) + '"') + '>' + sel + '<div class="wname"><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, String(p.age || "").replace(/\s*tahun|\s*th\.?$/i, " th")].filter(Boolean).join(" · ")) + '</small>' +
       '<div class="wsub">' + esc(p.room || p.ward || "") + (p.mrn ? ' · RM ' + esc(p.mrn) : '') + ' · day ' + (daysBetween(p.first, today()) + 1) + '</div></div>' +
-      '<span class="wcount' + (nTask ? "" : " ok") + '">' + (nTask ? nTask + '<small> to do</small>' : '✓') + '</span></div>';
+      '<span class="wcount' + (nTask ? "" : " ok") + '">' + (nTask ? nTask + '<small> to do</small>' : '✓') + '</span>' + (compact && !ui.select ? '<span class="wchev" aria-hidden="true">' + (mid ? "▴" : "▾") + '</span>' : '') + '</div>';
     var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (p.logged ? '<span class="wtag logged">📝 di log</span>' : '') + (imgsOf(p.id).length ? '<button class="wtag wimgtag" data-wtoggle="' + esc(p.id) + '">📷 ' + imgsOf(p.id).length + '</button>' : '') + (s.post ? (s.done ? '<label class="wtag post wpod" title="Ketuk untuk ganti tanggal operasi">✅ POD ' + pod(s.done) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') + ' <small>📅 ' + esc(fmtDate(s.done)) + '</small><input type="date" class="wopdate" data-wopdate="1" max="' + today() + '" value="' + esc(s.done) + '" aria-label="Tanggal operasi"></label>' : '<span class="wtag post">post-op</span>') : '') +
       (s.opDate ? '<span class="wtag date">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn != null ? (opIn > 0 ? " · in " + opIn + " d" : opIn === 0 ? " · today" : " · " + (-opIn) + " d ago") : "") + '</span>' : '') +
       (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') +
-      f.map(function (x, k) { return k < 3 || open ? flagHtml(x) : flagHtml(x).replace('class="wflag', 'class="wflag wx'); }).join("") +
-      (f.length > 3 && !open ? '<button class="wtag wplus" data-wtoggle="' + esc(p.id) + '">+' + (f.length - 3) + '</button>' : '');
+      f.map(function (x, k) { return k < lim || open ? flagHtml(x) : flagHtml(x).replace('class="wflag', 'class="wflag wx'); }).join("") +
+      (f.length > lim && !open ? '<button class="wtag wplus" ' + (mid ? 'data-wtoggle' : 'data-wexp') + '="' + esc(p.id) + '">+' + (f.length - lim) + '</button>' : '');
     if (tags) h += '<div class="wtags">' + tags + '</div>';
+    if (!mid) { // compact: name, tags, diagnosis on one line; tap the card for the rest
+      if (dx.length) h += '<div class="wdx one" data-wexp="' + esc(p.id) + '">' + dx.map(esc).join(" · ") + '</div>';
+      return h + '</div>';
+    }
     if (dx.length) h += '<div class="wdx">' + dx.map(esc).join("<br>") + '</div>';
     // tasks to tick off
     var li = function (x) { var t = x[0]; return '<li class="' + (t.done ? "done" : "") + '"><label><input type="checkbox" data-wtodo="' + x[1] + '"' + (t.done ? " checked" : "") + '> <span>' + esc(t.text) + '</span>' + byLabel(t.by) + '</label></li>'; };
@@ -790,6 +796,8 @@
     }).join("") + '</table></div>';
   }
 
+  // The AI box stays folded into the ✨ button until opened (always open with no patients yet).
+  function aiShown(all) { return !all.length || ui.aiOpen || ui.busy || !!ui.ai || (!!ui.reading && !ui.paste); }
   function render() {
     if (!root) return;
     var all = active(), vis = visible();
@@ -801,7 +809,8 @@
     var nDis = Object.keys(W.patients).filter(function (k) { return W.patients[k].status === "discharged"; }).length;
     var h = '<div class="wtop"><div><b class="wtitle">🛏 Ward</b><div class="muted tiny">' + (meta.lastImport ? 'Report ' + esc(fmtDate(meta.lastImport)) : 'No report yet') +
       (all.length ? ' · ' + Object.keys(wards).length + ' ward' + (Object.keys(wards).length === 1 ? '' : 's') : '') + '</div></div>' +
-      '<button class="primary" data-wpaste="1" title="Paste today\'s ward report">📋 Paste report</button></div>';
+      '<div class="wtopbtns">' + (all.length ? '<button class="' + (aiShown(all) ? "on" : "") + '" data-waiopen="1" aria-expanded="' + aiShown(all) + '" title="Ask the AI about these patients">✨ AI</button>' : '') +
+      '<button class="primary" data-wpaste="1" title="Paste today\'s ward report">📋 Paste report</button></div></div>';
     if (ui.paste || ui.reading || !all.length && !Object.keys(W.patients).length) {
       h += '<div class="wpaste"><p class="muted">Copy the morning report from WhatsApp (long-press → Copy) and paste it here. Patients are split by 📍 ward and matched by RM number, so each day updates the same patients.</p>' +
         (ui.reading ? '<div class="wans muted">' + esc(ui.reading) + '</div>' : '') +
@@ -814,7 +823,8 @@
     }
     if (ui.undo) h += '<div class="wundo"><span>' + esc(ui.undo.msg) + '</span><button data-wundo="1">Batalkan</button></div>';
     if (missing.length) h += '<div class="wmissing">Not in the latest report: ' + missing.map(function (p) { return '<b>' + esc(shortName(p)) + '</b> <button data-wdcid="' + esc(p.id) + '">Discharged</button> <button data-wkeep="' + esc(p.id) + '">Keep</button>'; }).join(" · ") + '</div>';
-    h += '<div class="wai"><form id="wdAsk" class="wask"><textarea id="wdQ" rows="1" placeholder="Paste a report or ask the AI…" autocorrect="off"></textarea><button class="primary" type="submit">Go</button></form>' +
+    if (aiShown(all)) {
+    h += '<div class="wai">' + (all.length ? '<button class="wclose" data-waiclose="1" aria-label="Tutup AI">✕</button>' : '') + '<form id="wdAsk" class="wask"><textarea id="wdQ" rows="1" placeholder="Paste a report or ask the AI…" autocorrect="off"></textarea><button class="primary" type="submit">Go</button></form>' +
         (all.length ? '<div class="chips wchips">' + CHIPS.map(function (c, i) { return '<button class="chip" data-wchip="' + i + '">' + c[0] + '</button>'; }).join("") + '</div>' : '') +
         '<div class="wfoot muted tiny"><label class="wlang"><input type="checkbox" id="wdLang"' + (meta.lang === "id" ? " checked" : "") + '> 🇮🇩 Jawab B. Indonesia</label><span title="Names and RM numbers are replaced with codes on this device before anything goes to the AI">🔒 Names &amp; RM hidden from AI</span></div>';
       if (ui.reading && !ui.paste) h += '<div class="wans muted">' + esc(ui.reading) + '</div>';
@@ -826,12 +836,13 @@
           '<div class="row"><button data-wcopy="1">📋 Copy (with codes)</button><button data-wcopyn="1">📋 Copy with names</button><button data-wclear="1">✕</button></div></div>';
       }
       h += '</div>';
+    }
     if (all.length) {
       var tile = function (k, n, lbl, cls) { return '<button class="wstat' + (cls || "") + (meta.filter === k ? " on" : "") + '" data-wfilter="' + (meta.filter === k && k !== "all" ? "all" : k) + '"><b>' + n + '</b><span>' + lbl + '</span></button>'; };
       h += '<div class="wstats">' + tile("all", all.length, "Patients") + tile("preop", preop, "Pre-op") + tile("postop", postop, "Post-op", " ok") + tile("flags", flagged, "Flagged", flagged ? " bad" : "") + tile("todo", tasksOpen, "To do") + '</div>';
       h += '<div class="chips wfilters">' + [["discharged", "🏠 Discharged" + (nDis ? " " + nDis : "")]].map(function (x) {
         return '<button class="chip' + (meta.filter === x[0] ? " on" : "") + '" data-wfilter="' + (meta.filter === x[0] ? "all" : x[0]) + '">' + x[1] + '</button>';
-      }).join("") + (meta.filter !== "all" ? '<button class="chip" data-wfilter="all">✕ Clear</button>' : '') + (meta.filter !== "discharged" ? '<button class="chip' + (ui.select ? " on" : "") + '" data-wselmode="1">☑ Pilih beberapa</button>' : '') + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
+      }).join("") + (meta.filter !== "all" ? '<button class="chip" data-wfilter="all">✕ Clear</button>' : '') + (meta.filter !== "discharged" ? '<button class="chip' + (ui.select ? " on" : "") + '" data-wselmode="1">☑ Pilih beberapa</button>' : '') + '<button class="chip' + (meta.compact ? " on" : "") + '" data-wcompact="1" title="Kartu ringkas: ketuk pasien untuk detail">▤ Ringkas</button>' + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
       var lastWard = null;
       h += vis.map(function (p) {
         var head = meta.sort === "ward" && p.ward !== lastWard ? '<h3 class="wward">📍 ' + esc(p.ward || "No ward") + ' <small>' + vis.filter(function (x) { return x.ward === p.ward; }).length + '</small></h3>' : "";
@@ -862,6 +873,10 @@
       if (t.dataset.wsel == null) e.preventDefault();
       ui.sel[card.dataset.pid] = !ui.sel[card.dataset.pid]; return render();
     }
+    if ((el = t.closest("[data-wexp]"))) { var xid = el.dataset.wexp; if (ui.mid[xid] || ui.open[xid]) { delete ui.mid[xid]; delete ui.open[xid]; } else ui.mid[xid] = 1; return render(); }
+    if (t.dataset.wcompact) { meta.compact = !meta.compact; ui.mid = {}; saveMeta(); return render(); }
+    if (t.dataset.waiopen) { ui.aiOpen = !aiShown(active()); if (!ui.aiOpen) { ui.ai = null; } render(); var qa = $("#wdQ", root); if (qa && ui.aiOpen) qa.focus(); return; }
+    if (t.dataset.waiclose) { ui.aiOpen = false; ui.ai = null; return render(); }
     if ((el = t.closest("[data-wtoggle]"))) { ui.open[el.dataset.wtoggle] = !ui.open[el.dataset.wtoggle]; return render(); }
     if (t.dataset.wpaste) { ui.paste = !ui.paste; render(); var ta = $("#wdText", root); if (ta) ta.focus(); return; }
     if (t.dataset.wcancel) { ui.paste = false; return render(); }
@@ -892,7 +907,7 @@
       ui.select = false; ui.sel = {}; return render();
     }
     if ((el = t.closest("[data-wfilter]"))) { meta.filter = el.dataset.wfilter; ui.stay = {}; saveMeta(); return render(); }
-    if (t.dataset.wchip) { var c = CHIPS[+t.dataset.wchip]; return askAI(c[1]); }
+    if (t.dataset.wchip) { var c = CHIPS[+t.dataset.wchip]; ui.aiOpen = true; return askAI(c[1]); }
     if (t.dataset.wclear) { ui.ai = null; return render(); }
     if (t.dataset.wcopy || t.dataset.wcopyn) {
       var a = ui.ai, txt2 = a.answer + (a.patients.length ? "\n\n" + a.patients.map(function (x) { return x.ref + ": " + x.note; }).join("\n") : "");
@@ -961,7 +976,7 @@
       e.preventDefault();
       var q = $("#wdQ", root).value.trim(); if (!q) return;
       if (looksLikeReport(q)) { ui.pasteText = q; smartImport(q, today()).then(function (r) { afterImport(r, q); }); }
-      else askAI(q);
+      else { ui.aiOpen = true; askAI(q); }
     });
     // The box grows as you paste or type; Enter sends a short question, Shift+Enter adds a line.
     root.addEventListener("input", function (e) { if (e.target.id === "wdQ") { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 220) + "px"; } });
@@ -981,6 +996,7 @@
     importText: function (txt, date) { var r = importReport(txt, date || today()); render(); return r; },
     smartImport: function (txt, date, ai) { return smartImport(txt, date, ai).then(function (r) { afterImport(r, txt); return r; }); },
     _mask: mask,
+    setCompact: function (on) { meta.compact = !!on; ui.mid = {}; saveMeta(); render(); },
     summary: function () { var a = active(); return { n: a.length, preop: a.filter(function (p) { return surgical(p).plan; }).length, flags: a.filter(function (p) { return flagsFor(p).length; }).length, last: meta.lastImport }; },
     _parse: parseReport, _deid: function () { return deidentify(active()); }, _flags: function (id) { return flagsFor(W.patients[id]); }, _surg: function (id) { return surgical(W.patients[id]); }, _all: function () { return W.patients; }
   };

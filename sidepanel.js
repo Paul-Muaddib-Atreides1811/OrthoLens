@@ -792,14 +792,25 @@
     var list = S.cases.slice().reverse().filter(function (c) {
       return !f || FIELDS.some(function (k) { return String(c[k] || "").toLowerCase().indexOf(f) !== -1; });
     });
-    $("#logList").innerHTML = list.length ? list.map(function (c) {
+    var ROLE_ID = { "Surgeon": "operator", "Assistant": "asisten", "Teaching assistant": "teaching asst" };
+    var months = [], byM = {};
+    list.forEach(function (c) { var m = String(c.date || "").slice(0, 7) || "—"; if (!byM[m]) { byM[m] = []; months.push(m); } byM[m].push(c); });
+    months.sort(function (a, b) { return a < b ? 1 : a > b ? -1 : 0; });
+    var mName = function (m) { var d = new Date(m + "-01T00:00:00"); return isNaN(d) ? "Tanpa tanggal" : d.toLocaleDateString("id-ID", { month: "long", year: "numeric" }); };
+    var one = function (c) {
       var title = c.custom && c.dx && c.tx ? esc(c.dx) + ' <i class="pro">pro</i> <strong>' + esc(c.tx) + "</strong>" : "<strong>" + esc(c.procedure) + "</strong>";
       return '<div class="case' + (c.id === editId ? ' editing' : '') + '"><div>' + title + (c.cpt ? " · " + esc(c.cpt) : "") + (c.custom ? ' <span class="ctag">custom</span>' : "") +
         '<div class="m">' + esc(c.date) + " · " + esc(c.role) + (c.category ? " · " + esc(c.category) : "") +
         (c.attending ? " · " + esc(c.attending) : "") + (c.rotation ? " · " + esc(c.rotation) : "") + "</div>" +
         (c.notes ? '<div class="m">' + esc(c.notes) + "</div>" : "") +
         '<div class="caseai"><button class="link" data-caseq="' + c.id + '">✨ 5 questions on this</button><button class="link" data-caseprep="' + c.id + '">📋 Prep sheet</button></div>' +
-        '</div><span class="casebtns"><button title="Edit" aria-label="Edit case" data-edit="' + c.id + '">✏️</button><button title="Delete" aria-label="Delete case" data-del="' + c.id + '">✕</button></span></div>';
+        '</div><span class="casebtns"><button title="Edit / hapus" aria-label="Edit case" data-edit="' + c.id + '">✏️</button></span></div>';
+    };
+    $("#logList").innerHTML = list.length ? months.map(function (m, i) {
+      var cs = byM[m].slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; }), roles = {};
+      cs.forEach(function (c) { roles[c.role] = (roles[c.role] || 0) + 1; });
+      var rl = Object.keys(roles).sort(function (a, b) { return roles[b] - roles[a]; }).map(function (r) { return roles[r] + " " + (ROLE_ID[r] || r); }).join(" · ");
+      return '<details class="cmonth"' + (i < 2 || f ? " open" : "") + '><summary><b>' + esc(mName(m)) + '</b> <span class="cmn">' + cs.length + ' kasus' + (rl ? ' · ' + esc(rl) : '') + '</span></summary>' + cs.map(one).join("") + '</details>';
     }).join("") : '<div class="empty">' + (S.cases.length ? "No cases match." : "No cases yet.") + "</div>";
     if ($("#logSummary").open) renderSummary();
   }
@@ -858,6 +869,13 @@
   var editId = null, addBtn = form.querySelector('button[type=submit]');
   var cancelBtn = document.createElement("button"); cancelBtn.type = "button"; cancelBtn.id = "logCancelEdit"; cancelBtn.textContent = "Batal edit"; cancelBtn.hidden = true;
   addBtn.parentNode.insertBefore(cancelBtn, $("#logRepeat"));
+  var delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.id = "logDelEdit"; delBtn.className = "danger full"; delBtn.textContent = "🗑 Hapus kasus ini"; delBtn.hidden = true;
+  addBtn.parentNode.insertBefore(delBtn, $("#logRepeat").nextSibling);
+  delBtn.addEventListener("click", function () {
+    if (!editId || !confirm("Hapus kasus ini dari log?")) return;
+    var id = editId; endEdit();
+    S.cases = S.cases.filter(function (c) { return c.id !== id; }); saveCases(); renderCases(); toast("Kasus dihapus");
+  });
   var editNote = document.createElement("div"); editNote.className = "full editnote"; editNote.hidden = true;
   form.insertBefore(editNote, form.firstChild);
   function startEdit(id) {
@@ -868,7 +886,7 @@
     if (c.custom) { form.elements.dx.value = c.dx || ""; form.elements.tx.value = c.tx || ""; }
     if (c.category) form.elements.category.value = c.category;
     catTouched = true;
-    addBtn.textContent = "💾 Simpan perubahan"; cancelBtn.hidden = false; $("#logRepeat").hidden = true;
+    addBtn.textContent = "💾 Simpan perubahan"; cancelBtn.hidden = false; delBtn.hidden = false; $("#logRepeat").hidden = true;
     editNote.hidden = false; editNote.textContent = "✏️ Mengedit kasus " + (c.date || "") + " — ubah lalu tekan Simpan perubahan.";
     form.classList.add("editing"); renderCases();
     var head = document.querySelector("header"), y = editNote.getBoundingClientRect().top + window.scrollY - (head ? head.getBoundingClientRect().bottom : 0) - 12;
@@ -876,7 +894,7 @@
   }
   function endEdit() {
     editId = null; form.reset(); form.elements.date.value = localDate(); catTouched = false;
-    addBtn.textContent = "Add case"; cancelBtn.hidden = true; $("#logRepeat").hidden = false;
+    addBtn.textContent = "Add case"; cancelBtn.hidden = true; delBtn.hidden = true; $("#logRepeat").hidden = false;
     editNote.hidden = true; form.classList.remove("editing");
   }
   cancelBtn.addEventListener("click", function () { endEdit(); renderCases(); });
