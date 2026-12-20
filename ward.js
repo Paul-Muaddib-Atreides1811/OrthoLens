@@ -255,7 +255,7 @@
       var d = latest(p).day, keep = {};
       p.todos.forEach(function (t) { keep[t.k] = t; });
       var todos = [];
-      d.P.forEach(function (g) { g.items.forEach(function (it) { var k = todoKey(it), old = keep[k]; todos.push({ k: k, text: it, by: g.by, done: old ? old.done : false }); delete keep[k]; }); });
+      d.P.forEach(function (g) { g.items.forEach(function (it) { var k = todoKey(it), old = keep[k]; todos.push({ k: k, text: it, by: g.by, done: old ? old.done : false, mine: old && old.mine ? true : undefined }); delete keep[k]; }); });
       Object.keys(keep).forEach(function (k) { if (keep[k].mine) todos.push(keep[k]); }); // your own to-dos stay
       p.todos = todos;
       p.missing = false;
@@ -438,7 +438,7 @@
       if (L) lines.push("Labs (" + (L.date || "?") + "): " + L.items.map(function (it) { return it.k + " " + (it.v == null ? "" : it.v) + " " + it.u; }).join(", "));
       d.A.forEach(function (g) { lines.push("A/" + (g.by || "") + ": " + g.items.join("; ")); });
       d.P.forEach(function (g) { lines.push("P/" + (g.by || "") + ": " + g.items.join("; ")); });
-      var open = p.todos.filter(function (t) { return !t.done; }).map(function (t) { return t.text; });
+      var open = openTasks(p).map(function (t) { return t.text; });
       if (open.length) lines.push("Open to-dos: " + open.join("; "));
       if (s.opDate) lines.push("Surgery date: " + s.opDate);
       if (p.note) lines.push("Resident note: " + p.note.replace(/\s+/g, " "));
@@ -518,7 +518,9 @@
   var ORDER_RX = /(\bivfd\b|\binfus|\binj\b|\binj\.|injeksi|\bdrip\b|\btpm\b|\bdiet\b|\d\s*(mg|mcg|gr|g|ml|cc|iu)\b|\b(tab|caps|syr|supp)\b|\bp\.?o\.?\b|bila nyeri|\d\s*[x×]\s*\d|sesuai|lain-?lain|terapi lain|lanjut(kan)? terapi|\bo2\b|oksigen|nasal kanul)/i;
   var TASK_RX = /(\bpro\b|\bcek\b|periksa|konsul|jawab|foto|x-?ray|\bct\b|\bmri\b|\busg\b|echo|\bekg\b|\blab|kabari|informed|consent|puasa|transfusi|edukasi|observasi|pasang|lepas|ganti|rawat luka|\baff\b|jadwal|\bacc\b|kirim|follow|\bfu\b)/i;
   function isOrder(t) { return !t.mine && ORDER_RX.test(t.text) && !TASK_RX.test(t.text); }
-  function openTasks(p) { return p.todos.filter(function (t) { return !t.done && !isOrder(t); }); }
+  // Plans written by other teams (Sp.PD, Sp.JP…) are shown for reference, not as to-dos, unless you add them with ＋.
+  function isConsult(t) { return !t.mine && !!t.by && !/OT/i.test(t.by); }
+  function openTasks(p) { return p.todos.filter(function (t) { return !t.done && !isOrder(t) && !isConsult(t); }); }
   function triage(p) {
     var f = flagsFor(p), s = surgical(p), opIn = s.opDate ? daysBetween(today(), s.opDate) : null;
     if (f.some(function (x) { return x.s === "bad" || x.s === "lab"; })) return "tri-bad";
@@ -531,7 +533,8 @@
   function card(p) {
     var D = latest(p), d = D.day, s = surgical(p), f = flagsFor(p), open = ui.open[p.id], v = d.vitals || {};
     var dx = otOf(d, "A"), tasks = [], orders = [], done = 0;
-    p.todos.forEach(function (t, i) { if (isOrder(t)) orders.push([t, i]); else if (t.done && !(ui.keep && ui.keep[p.id + ":" + t.k])) done++; else tasks.push([t, i]); });
+    var cons = {};
+    p.todos.forEach(function (t, i) { if (isConsult(t)) (cons[t.by] = cons[t.by] || []).push([t, i]); else if (isOrder(t)) orders.push([t, i]); else if (t.done && !(ui.keep && ui.keep[p.id + ":" + t.k])) done++; else tasks.push([t, i]); });
     tasks.sort(function (a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }); // your own to-dos first
     var opIn = s.opDate ? daysBetween(today(), s.opDate) : null, nTask = tasks.filter(function (x) { return !x[0].done; }).length;
     var h = '<div class="wcard ' + triage(p) + (p.missing ? " missing" : "") + (open ? " open" : "") + '" data-pid="' + esc(p.id) + '">' +
@@ -550,8 +553,13 @@
     var shown = open ? tasks : tasks.slice(0, 4);
     h += '<ul class="wtodo">' + shown.map(li).join("") +
       (tasks.length > shown.length ? '<li class="wmoretodo"><button class="link" data-wtoggle="' + esc(p.id) + '">+ ' + (tasks.length - shown.length) + ' more</button></li>' : '') +
-      (open ? p.todos.map(function (t, i) { return [t, i]; }).filter(function (x) { return x[0].done && !isOrder(x[0]) && !(ui.keep && ui.keep[p.id + ":" + x[0].k]); }).map(li).join("") : (done ? '<li class="wdone muted">✓ ' + done + ' done</li>' : '')) +
+      (open ? p.todos.map(function (t, i) { return [t, i]; }).filter(function (x) { return x[0].done && !isOrder(x[0]) && !isConsult(x[0]) && !(ui.keep && ui.keep[p.id + ":" + x[0].k]); }).map(li).join("") : (done ? '<li class="wdone muted">✓ ' + done + ' done</li>' : '')) +
       '<li class="wadd"><input type="text" placeholder="+ add to-do" data-wnew="1" enterkeyhint="done"></li></ul>';
+    var cb = Object.keys(cons);
+    if (cb.length && !open) h += '<div class="worders" data-wtoggle="' + esc(p.id) + '"><b>📋 Plan konsulen</b> ' + cb.map(function (by) { return esc(by) + ': ' + cons[by].map(function (x) { return esc(x[0].text); }).join("; "); }).join(" · ") + '</div>';
+    if (cb.length && open) h += '<div class="wcons"><div class="wconsh">📋 Plan konsulen <small>(tap ＋ to add to your to-do)</small></div>' + cb.map(function (by) {
+      return '<div class="wcg"><em class="wby">' + esc(by) + '</em><ul>' + cons[by].map(function (x) { return '<li><span>' + esc(x[0].text) + '</span><button class="wpro" data-wpromote="' + x[1] + '" title="Add to my to-do list" aria-label="Add to to-do">＋</button></li>'; }).join('') + '</ul></div>';
+    }).join('') + '</div>';
     if (orders.length) h += '<div class="worders' + (open ? " full" : "") + '" data-wtoggle="' + esc(p.id) + '"><b>💊 ' + orders.length + ' order' + (orders.length === 1 ? '' : 's') + '</b> ' +
       orders.map(function (x) { return esc(x[0].text) + (open ? byLabel(x[0].by) : ""); }).join(open ? "<br>" : " · ") + '</div>';
     if (open) {
@@ -677,6 +685,7 @@
     if ((el = t.closest("[data-wkeep]"))) { var k = W.patients[el.dataset.wkeep]; k.missing = false; k.t = Date.now(); save(); return render(); }
     if (t.dataset.wwipe) { if (!confirm("Delete every ward patient on this device?")) return; W.patients = {}; save(); return render(); }
     if (!p) return;
+    if ((el = t.closest("[data-wpromote]"))) { var pt = p.todos[+el.dataset.wpromote]; pt.mine = true; pt.done = false; p.t = Date.now(); save(); toast("Added to to-do"); return render(); }
     if (t.dataset.wdc) { p.status = "discharged"; p.dischargedAt = Date.now(); p.missing = false; p.t = Date.now(); save(); toast("Moved to Discharged"); return render(); }
     if (t.dataset.wreadmit) { p.status = "active"; delete p.dischargedAt; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " from the ward list?")) return; delete W.patients[p.id]; save(); return render(); }
