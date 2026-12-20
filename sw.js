@@ -1,5 +1,8 @@
-/* OrthoLens phone app: keeps the app's own files offline. AI requests and other sites are never cached. */
-var CACHE = "ortholens-2.13.2";
+/* OrthoLens phone app: keeps the app's own files offline. AI requests and other sites are never cached.
+ * Offline-first: the app opens at once from the copy saved on the phone. A new version downloads in the
+ * background as one complete set, and is switched to on the next open (under the intro), so the app
+ * never mixes files from two versions. */
+var CACHE = "ortholens-2.14.0";
 var FILES = [
  "./",
  "ai.js",
@@ -19,8 +22,6 @@ var FILES = [
  "icons/icon48.png",
  "icons/icon512.png",
  "icons/intro-end.jpg",
- "icons/intro.mp4",
- "icons/logo.png",
  "icons/maskable512.png",
  "index.html",
  "lens.js",
@@ -36,6 +37,7 @@ var FILES = [
  "sidepanel.css",
  "sidepanel.js",
  "splash.js",
+ "storage.js",
  "sync.js",
  "today.js",
  "vendor/pdfjs/LICENSE",
@@ -46,7 +48,16 @@ var FILES = [
 ];
 
 self.addEventListener("install", function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
+  // cache: "reload" skips the browser's HTTP cache, so the saved set is exactly this version.
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return c.addAll(FILES.map(function (f) { return new Request(f, { cache: "reload" }); }));
+  }).then(function () {
+    // First install (nothing to replace): take over straight away.
+    return self.registration.active ? null : self.skipWaiting();
+  }));
+});
+self.addEventListener("message", function (e) {
+  if (e.data === "ol-skip-waiting") self.skipWaiting();
 });
 self.addEventListener("activate", function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
@@ -56,12 +67,14 @@ self.addEventListener("activate", function (e) {
 self.addEventListener("fetch", function (e) {
   var req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
-  if (/\.mp4$/i.test(new URL(req.url).pathname)) return; // video uses range requests: let the browser handle it
-  // Network first: a new version shows on the next open. The saved copy is used only offline.
-  e.respondWith(fetch(req, { cache: "no-cache" }).then(function (res) {
-    if (res && res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req, copy); }); }
-    return res;
-  }).catch(function () {
-    return caches.match(req, { ignoreSearch: true });
+  if (/\.mp4$/i.test(new URL(req.url).pathname)) return; // the intro keeps its own copy
+  e.respondWith(caches.open(CACHE).then(function (c) {
+    return c.match(req, { ignoreSearch: true }).then(function (hit) {
+      if (hit) return hit;
+      return fetch(req).then(function (res) {
+        if (res && res.ok && res.type === "basic") c.put(req, res.clone());
+        return res;
+      });
+    });
   }));
 });

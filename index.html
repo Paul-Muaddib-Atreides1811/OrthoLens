@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.13.2";</script>
+  <script>window.ORTHOLENS_VERSION = "2.14.0";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens</title>
@@ -145,6 +145,9 @@
       <p class="muted">Right-click selected text and choose <em>Look up in OrthoLens</em>, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> to open this panel. Change the shortcut at <code>chrome://extensions/shortcuts</code>.</p>
       </div>
 
+      <h3>Storage on this device</h3>
+      <p class="muted" id="storeInfo">Checking…</p>
+
       <h3>Backup</h3>
       <p class="muted">Export or restore your pearls, favorites, verifications, quiz progress and case log as a JSON file.</p>
       <div class="row">
@@ -176,5 +179,6 @@
   <script src="today.js"></script>
   <script src="ward.js"></script>
   <script src="sync.js"></script>
+  <script src="storage.js"></script>
 </body>
 </html>
