@@ -478,7 +478,7 @@ nav button i { font-style: normal; }
 html[data-tab="ward"] #askForm, html[data-tab="ward"] #askHint { display: none; }
 .wtitle { font-size: 17px; }
 .wtop .tiny { margin-top: 1px; }
-.wstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 6px; }
+.wstats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 6px; }
 .wstat { display: flex; flex-direction: column; align-items: center; gap: 0; padding: 7px 2px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: inherit; }
 .wstat b { font-size: 19px; line-height: 1.1; }
 .wstat span { font-size: 11px; color: var(--muted); }
@@ -570,3 +570,5 @@ html[data-tab="ward"] #askForm, html[data-tab="ward"] #askHint { display: none; 
 .wvnav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(40,40,40,.7); color: #fff; border: 0; font-size: 28px; width: 44px; height: 64px; border-radius: 10px; }
 .wvnav.prev { left: 6px; } .wvnav.next { right: 6px; }
 .wvcap { color: #aaa; font-size: 12px; text-align: center; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
+.wstat.ok b { color: var(--ok); }
+.wquick .wqundo { font-size: 12.5px; color: var(--muted); }

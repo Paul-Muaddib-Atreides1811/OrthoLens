@@ -226,10 +226,11 @@
     var undo = list.map(snap), d = today();
     list.forEach(function (p) {
       var s = surgical(p); p.opWhat = s.plan || p.opWhat || ""; p.opDone = d;
-      p.todos.forEach(function (t) { if (/^\s*pro\b/i.test(t.text)) t.done = true; });
+      ui.keep = ui.keep || {}; ui.stay = ui.stay || {}; ui.stay[p.id] = 1;
+      p.todos.forEach(function (t) { if (/^\s*pro\b/i.test(t.text)) { t.done = true; ui.keep[p.id + ":" + t.k] = 1; } });
       p.t = Date.now();
     });
-    save(); setUndo((list.length === 1 ? shortName(list[0]) : list.length + " pasien") + " ditandai sudah operasi/tindakan", undo);
+    save(); setUndo("✅ " + (list.length === 1 ? shortName(list[0]) : list.length + " pasien") + " sudah op → masuk Post-op. Tetap di daftar sampai ditekan 🏠 Pulang.", undo);
     var toLog = list.filter(function (p) { return !p.logged; });
     if (toLog.length && window.OrthoLensCaseAdd) ui.logSheet = { ids: toLog.map(function (p) { return p.id; }), date: d };
   }
@@ -678,6 +679,7 @@
     var list = meta.filter === "discharged" ? Object.keys(W.patients).map(function (k) { return W.patients[k]; }).filter(function (p) { return p.status === "discharged"; }) : active();
     list = list.filter(function (p) {
       var s = surgical(p);
+      if (ui.stay && ui.stay[p.id] && p.status === "active") return true;
       if (meta.filter === "preop") return !!s.plan;
       if (meta.filter === "postop") return s.post;
       if (meta.filter === "flags") return flagsFor(p).length > 0;
@@ -761,7 +763,7 @@
       h += '</div>';
     }
     var quick = p.status === "discharged" ? '<button data-wreadmit="1">↩ Aktif lagi</button>' :
-      (s.post && s.done ? '<button class="wq2" data-wopundo="1">↩ Belum operasi</button>' : !s.post ? '<button class="wq1" data-wopdone="1">✅ Sudah op/tindakan</button>' : '') + '<button class="wq3" data-wdc="1">🏠 Pulang</button>';
+      (s.post && s.done ? '<button class="wq2 wqundo" data-wopundo="1" title="Hapus tanda sudah op (kembali ke Pre-op)">↩ Batal tanda op</button>' : !s.post ? '<button class="wq1" data-wopdone="1">✅ Sudah op/tindakan</button>' : '') + '<button class="wq3" data-wdc="1">🏠 Pulang</button>';
     if (!ui.select) h += '<div class="wquick">' + quick + '<button class="wq4" data-wimg="1" aria-label="Tambah foto rontgen" title="Tambah foto rontgen">📷</button></div>';
     h += '<button class="link wmore" data-wtoggle="' + esc(p.id) + '">' + (open ? "▲ Less" : "▼ Details, labs, imaging") + '</button></div>';
     return h;
@@ -788,6 +790,7 @@
     var all = active(), vis = visible();
     var wards = {}; all.forEach(function (p) { wards[p.ward || "?"] = 1; });
     var missing = all.filter(function (p) { return p.missing; });
+    var postop = all.filter(function (p) { return surgical(p).post; }).length;
     var preop = all.filter(function (p) { return surgical(p).plan; }).length, flagged = all.filter(function (p) { return flagsFor(p).length; }).length;
     var tasksOpen = all.reduce(function (n, p) { return n + openTasks(p).length; }, 0);
     var nDis = Object.keys(W.patients).filter(function (k) { return W.patients[k].status === "discharged"; }).length;
@@ -820,8 +823,8 @@
       h += '</div>';
     if (all.length) {
       var tile = function (k, n, lbl, cls) { return '<button class="wstat' + (cls || "") + (meta.filter === k ? " on" : "") + '" data-wfilter="' + (meta.filter === k && k !== "all" ? "all" : k) + '"><b>' + n + '</b><span>' + lbl + '</span></button>'; };
-      h += '<div class="wstats">' + tile("all", all.length, "Patients") + tile("preop", preop, "Pre-op") + tile("flags", flagged, "Flagged", flagged ? " bad" : "") + tile("todo", tasksOpen, "To do") + '</div>';
-      h += '<div class="chips wfilters">' + [["postop", "Post-op"], ["discharged", "🏠 Discharged" + (nDis ? " " + nDis : "")]].map(function (x) {
+      h += '<div class="wstats">' + tile("all", all.length, "Patients") + tile("preop", preop, "Pre-op") + tile("postop", postop, "Post-op", " ok") + tile("flags", flagged, "Flagged", flagged ? " bad" : "") + tile("todo", tasksOpen, "To do") + '</div>';
+      h += '<div class="chips wfilters">' + [["discharged", "🏠 Discharged" + (nDis ? " " + nDis : "")]].map(function (x) {
         return '<button class="chip' + (meta.filter === x[0] ? " on" : "") + '" data-wfilter="' + (meta.filter === x[0] ? "all" : x[0]) + '">' + x[1] + '</button>';
       }).join("") + (meta.filter !== "all" ? '<button class="chip" data-wfilter="all">✕ Clear</button>' : '') + (meta.filter !== "discharged" ? '<button class="chip' + (ui.select ? " on" : "") + '" data-wselmode="1">☑ Pilih beberapa</button>' : '') + '<select id="wdSort" aria-label="Sort"><option value="ward">By ward</option><option value="op">By surgery date</option><option value="flags">Most flags first</option><option value="name">By name</option></select></div>';
       var lastWard = null;
@@ -882,7 +885,7 @@
       if (t.dataset.wbulkop) markOp(picked); else discharge(picked);
       ui.select = false; ui.sel = {}; return render();
     }
-    if ((el = t.closest("[data-wfilter]"))) { meta.filter = el.dataset.wfilter; saveMeta(); return render(); }
+    if ((el = t.closest("[data-wfilter]"))) { meta.filter = el.dataset.wfilter; ui.stay = {}; saveMeta(); return render(); }
     if (t.dataset.wchip) { var c = CHIPS[+t.dataset.wchip]; return askAI(c[1]); }
     if (t.dataset.wclear) { ui.ai = null; return render(); }
     if (t.dataset.wcopy || t.dataset.wcopyn) {
@@ -898,7 +901,7 @@
     if ((el = t.closest("[data-wpromote]"))) { var pt = p.todos[+el.dataset.wpromote]; pt.mine = true; pt.done = false; p.t = Date.now(); save(); toast("Added to to-do"); return render(); }
     if (t.dataset.wdc) { discharge([p]); return render(); }
     if (t.dataset.wopdone) { markOp([p]); return render(); }
-    if (t.dataset.wopundo) { setUndo(shortName(p) + ": tanda operasi dihapus", [snap(p)]); delete p.opDone; delete p.opWhat; p.t = Date.now(); save(); return render(); }
+    if (t.dataset.wopundo) { setUndo(shortName(p) + ": tanda sudah op dibatalkan (kembali ke Pre-op)", [snap(p)]); ui.stay = ui.stay || {}; ui.stay[p.id] = 1; delete p.opDone; delete p.opWhat; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wimg) { ui.imgFor = p.id; var fi = $("#wdImgIn", root); fi.value = ""; fi.click(); return; }
     if (t.dataset.wreadmit) { p.status = "active"; delete p.dischargedAt; p.t = Date.now(); save(); return render(); }
     if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " (and their photos) from the ward list?")) return; delImgsOf([p.id]); delete W.patients[p.id]; save(); return render(); }
@@ -954,7 +957,7 @@
     });
     load(render);
     // Ticked items stay visible (struck through) until you leave the Ward tab.
-    document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("nav [data-tab]"); if (b && b.dataset.tab !== "ward") ui.keep = {}; });
+    document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("nav [data-tab]"); if (b && b.dataset.tab !== "ward") { ui.keep = {}; ui.stay = {}; } });
     window.addEventListener("ortholens-synced", function () { load(render); });
   }
 
