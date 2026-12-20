@@ -41,16 +41,27 @@
     ["A", /^A\s*\/\s*(.*)$/],
     ["P", /^P\s*\/\s*(.*)$/]
   ];
+  // WhatsApp copies formatting as marks: *bold*, _italic_, ~strike~, ```mono```. Remove them
+  // (but keep a lone " * " like "Jumlah Lekosit * 18.18" and "____" separators).
+  function stripWa(line) {
+    return line.replace(/```/g, "")
+      .replace(/(^|[\s(])[*_~]+(?=[^\s*_~])/g, "$1")
+      .replace(/([^\s*_~])[*_~]+(?=[\s).,:;!?]|$)/g, "$1");
+  }
   function cleanText(t) {
-    return String(t || "").replace(/[\u2060\u200b\u200c\u200d\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r/g, "");
+    return String(t || "").replace(/[\u2060\u200b\u200c\u200d\ufeff]/g, "").replace(/\u00a0/g, " ").replace(/\r/g, "")
+      .split("\n").map(function (l) { return /^\s*[_\-=]{3,}\s*$/.test(l) ? l : stripWa(l); }).join("\n");
   }
   function stripBullet(l) { return l.replace(/^\s*(?:[•●▪◦*·-]|\d+\s*[.)](?=\s))\s*/, "").trim(); }
   function isBullet(l) { return /^\s*(?:[•●▪◦*·-]|\d+\s*[.)]\s)/.test(l); }
 
   function parseHeader(line) {
     var l = line.replace(/^\s*\d+\s*[.)]\s*/, "").trim();
-    var m = TITLE_RX.exec(l); if (!m) return null;
-    var parts = (m[1] + " " + m[2]).split("/").map(function (x) { return x.trim(); });
+    var m = TITLE_RX.exec(l), src;
+    if (m) src = m[1] + " " + m[2];
+    else if (/^[A-Z][^\/]{1,60}\/\s*[LP]\s*\/\s*\d/.test(l)) src = l; // no Tn./Ny./An. title
+    else return null;
+    var parts = src.split("/").map(function (x) { return x.trim(); });
     if (parts.length < 3) return null;
     var sex = "", age = "", mrn = "", rest = [];
     parts.slice(1).forEach(function (p) {
@@ -467,7 +478,7 @@
     if (t.dataset.wimport) {
       var txt = $("#wdText", root).value, date = $("#wdDate", root).value || today();
       var r = importReport(txt, date);
-      if (!r.n) return toast("No patients found. Check the format: “1. Tn. Name/L/59 Tahun/RM/Ward”.");
+      if (!r.n) return toast("No patients found. Each patient needs a line like “1. Tn. Name/L/59 Tahun/RM/Ward”.");
       ui.paste = false; render();
       return toast("Imported " + r.n + " patient" + (r.n === 1 ? "" : "s") + ": " + r.added + " new, " + r.updated + " updated");
     }
