@@ -72,3 +72,9 @@ html.phone { -webkit-text-size-adjust: 100%; }
 .phone .wcons { font-size: 14px; }
 .phone .wcg li { padding: 3px 0; }
 .phone .wpro { min-height: 0; height: 30px; min-width: 36px; padding: 0 8px; font-size: 15px; }
+.phone .wquick button { min-height: 40px; font-size: 14px; }
+.phone .wselbar { bottom: calc(70px + env(safe-area-inset-bottom)); }
+.phone .wselbar button { min-height: 40px; padding: 0 10px; font-size: 14px; }
+.phone .wsel { width: 26px; height: 26px; }
+.phone .wundo { bottom: calc(76px + env(safe-area-inset-bottom)); left: calc(12px + env(safe-area-inset-left)); right: calc(12px + env(safe-area-inset-right)); font-size: 14px; }
+.phone .wundo button { min-height: 38px; }
