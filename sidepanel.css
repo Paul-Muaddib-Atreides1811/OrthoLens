@@ -540,3 +540,33 @@ html[data-tab="ward"] #askForm, html[data-tab="ward"] #askHint { display: none; 
 .wselrow:first-child > button { flex: 0 0 auto; }
 .wselbar span { flex: 1; font-size: 13px; font-weight: 600; padding-left: 4px; }
 .wselbar button { margin: 0; white-space: nowrap; }
+
+/* Ward: log sheet + photos */
+.wtag.logged { border-color: var(--ok); color: var(--ok); }
+.wimgtag { background: var(--soft); cursor: pointer; color: inherit; }
+.wquick .wq4 { flex: 0 0 auto; padding: 6px 12px; }
+.wlbox { background: var(--bg); border-radius: 14px; padding: 14px; width: min(520px, 100%); max-height: 85vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+.wlbox h3 { margin: 0 0 8px; }
+.wlrow { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
+.wlrow .stack, .wlmeta .stack { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.wlrow input[type=text], .wlrow input:not([type]), .wlmeta select, .wlmeta input { width: 100%; color: var(--fg); }
+.wlinc { display: flex; align-items: center; gap: 6px; }
+.wlinc small { color: var(--muted); font-weight: 400; }
+.wlmeta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wthumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-top: 4px; }
+.wthumb { display: flex; flex-direction: column; padding: 0; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #000; color: #fff; text-align: left; }
+.wthumb img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.wthumb span { font-size: 10.5px; padding: 3px 5px; background: var(--soft); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wthumb.wadd2 { background: var(--soft); color: var(--accent); align-items: center; justify-content: center; font-size: 26px; min-height: 96px; border-style: dashed; }
+.wthumb.wadd2 span { background: none; color: var(--muted); }
+.wview { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; }
+.wvbar { display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px; color: #ddd; font-size: 12px; }
+.wvbar input { flex: 1; min-width: 0; background: #1c1c1e; color: #fff; border: 1px solid #333; }
+.wvbar button { background: #1c1c1e; color: #fff; border-color: #333; }
+.wvimg { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y pinch-zoom; }
+.wvimg img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.wview.zoom .wvimg { display: block; }
+.wview.zoom .wvimg img { max-width: none; max-height: none; width: 220%; }
+.wvnav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(40,40,40,.7); color: #fff; border: 0; font-size: 28px; width: 44px; height: 64px; border-radius: 10px; }
+.wvnav.prev { left: 6px; } .wvnav.next { right: 6px; }
+.wvcap { color: #aaa; font-size: 12px; text-align: center; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }

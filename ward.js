@@ -230,6 +230,42 @@
       p.t = Date.now();
     });
     save(); setUndo((list.length === 1 ? shortName(list[0]) : list.length + " pasien") + " ditandai sudah operasi/tindakan", undo);
+    var toLog = list.filter(function (p) { return !p.logged; });
+    if (toLog.length && window.OrthoLensCaseAdd) ui.logSheet = { ids: toLog.map(function (p) { return p.id; }), date: d };
+  }
+  // Diagnosis + tindakan for the case log (never the patient's name or RM).
+  function caseOf(p) {
+    var d = latest(p).day, s = surgical(p);
+    return { dx: otOf(d, "A").join(", "), tx: String(s.what || s.plan || p.opWhat || "").replace(/^\s*pro\s+/i, "") };
+  }
+  function logSheet() {
+    var L = ui.logSheet; if (!L) return "";
+    var roles = (window.OrthoLensCaseRoles && OrthoLensCaseRoles()) || ["Surgeon", "Assistant"], last = (window.OrthoLensCaseLastRole && OrthoLensCaseLastRole()) || roles[0];
+    var rows = L.ids.map(function (id, i) {
+      var p = W.patients[id]; if (!p) return ""; var c = caseOf(p);
+      return '<div class="wlrow"><label class="wlinc"><input type="checkbox" data-wlinc="' + i + '" checked> <b>' + esc(shortName(p)) + '</b> <small>(nama tidak ikut ke log)</small></label>' +
+        '<label class="stack">Diagnosis<input data-wldx="' + i + '" value="' + esc(c.dx) + '"></label>' +
+        '<label class="stack">Tindakan<input data-wltx="' + i + '" value="' + esc(c.tx) + '"></label></div>';
+    }).join("");
+    return '<div class="overlay wlsheet" data-wlclose="1"><div class="wlbox" role="dialog" aria-label="Catat ke log kasus">' +
+      '<h3>📝 Catat ke log kasus?</h3>' + rows +
+      '<div class="wlmeta"><label class="stack">Peran<select id="wlRole">' + roles.map(function (r) { return '<option' + (r === last ? " selected" : "") + '>' + esc(r) + '</option>'; }).join("") + '</select></label>' +
+      '<label class="stack">Tanggal<input type="date" id="wlDate" value="' + esc(L.date) + '"></label></div>' +
+      '<div class="row"><button class="primary" data-wlsave="1">Simpan ke log</button><button data-wlclose="1">Nanti saja</button></div></div></div>';
+  }
+  function saveLogSheet() {
+    var L = ui.logSheet, box = root.querySelector(".wlbox"); if (!L || !box) return;
+    var role = $("#wlRole", box).value, date = $("#wlDate", box).value || today(), out = [], done = [];
+    L.ids.forEach(function (id, i) {
+      var p = W.patients[id], inc = box.querySelector('[data-wlinc="' + i + '"]'); if (!p || !inc || !inc.checked) return;
+      var dx = box.querySelector('[data-wldx="' + i + '"]').value.trim(), tx = box.querySelector('[data-wltx="' + i + '"]').value.trim();
+      if (!dx && !tx) return;
+      out.push({ dx: dx, tx: tx, role: role, date: date }); done.push(p);
+    });
+    if (!out.length) { ui.logSheet = null; return render(); }
+    var n = window.OrthoLensCaseAdd(out);
+    done.forEach(function (p) { p.logged = date; p.t = Date.now(); }); save();
+    ui.logSheet = null; render(); toast(n + " kasus dicatat ke log");
   }
   function discharge(list) {
     var undo = list.map(snap);
@@ -254,14 +290,122 @@
   /* ================= Storage ================= */
   function save() { chrome.storage.local.set({ olWard: W.patients }); }
   function saveMeta() { chrome.storage.local.set({ olWardMeta: meta }); }
+  /* ---- X-ray / photos: IndexedDB on this device only (not in backup, sync or AI) ---- */
+  var IMGS = {}, IMGDB = null;
+  function idb() {
+    return IMGDB || (IMGDB = new Promise(function (res, rej) {
+      var r = indexedDB.open("ortholens-ward-img", 1);
+      r.onupgradeneeded = function () { var st = r.result.createObjectStore("img", { keyPath: "id" }); st.createIndex("pid", "pid"); };
+      r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); };
+    }));
+  }
+  function itx(mode, fn) {
+    return idb().then(function (db) { return new Promise(function (res, rej) {
+      var t = db.transaction("img", mode), out = fn(t.objectStore("img"));
+      t.oncomplete = function () { res(out && "result" in out ? out.result : out); }; t.onerror = t.onabort = function () { rej(t.error || new Error("IndexedDB")); };
+    }); });
+  }
+  function imgsOf(id) { return IMGS[id] || []; }
+  function loadImgs() {
+    return itx("readonly", function (st) { return st.getAll(); }).then(function (all) {
+      IMGS = {};
+      (all || []).forEach(function (x) { (IMGS[x.pid] = IMGS[x.pid] || []).push({ id: x.id, pid: x.pid, date: x.date, label: x.label, thumb: x.thumb, t: x.t }); });
+      Object.keys(IMGS).forEach(function (k) { IMGS[k].sort(function (a, b) { return a.t - b.t; }); });
+    }).catch(function () {});
+  }
+  function delImgsOf(ids) {
+    var drop = []; ids.forEach(function (id) { imgsOf(id).forEach(function (x) { drop.push(x.id); }); delete IMGS[id]; });
+    if (drop.length) itx("readwrite", function (st) { drop.forEach(function (k) { st.delete(k); }); }).catch(function () {});
+  }
+  // Shrink to max 2000 px (re-encoding also drops EXIF, e.g. GPS) + a small thumbnail.
+  function shrink(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), im = new Image();
+      im.onload = function () {
+        var draw = function (max, q, asURL) {
+          var k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas");
+          c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+          var g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+          return asURL ? c.toDataURL("image/jpeg", q) : new Promise(function (r2) { c.toBlob(r2, "image/jpeg", q); });
+        };
+        var thumb = draw(260, 0.7, true);
+        draw(2000, 0.85).then(function (blob) { URL.revokeObjectURL(url); res({ blob: blob, thumb: thumb }); });
+      };
+      im.onerror = function () { URL.revokeObjectURL(url); rej(new Error("Not an image")); };
+      im.src = url;
+    });
+  }
+  function addImages(id, files) {
+    var p = W.patients[id]; if (!p || !files.length) return;
+    toast("Menyimpan " + files.length + " foto…");
+    var n = 0;
+    return Array.prototype.reduce.call(files, function (pr, f) {
+      return pr.then(function () { return shrink(f); }).then(function (r) {
+        var x = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), pid: id, date: today(), label: "Rontgen", thumb: r.thumb, blob: r.blob, t: Date.now() + n };
+        return itx("readwrite", function (st) { st.put(x); }).then(function () { delete x.blob; (IMGS[id] = IMGS[id] || []).push(x); n++; });
+      }).catch(function () {});
+    }, Promise.resolve()).then(function () {
+      ui.open[id] = true; render(); toast(n ? n + " foto disimpan di perangkat ini" : "Foto tidak bisa dibaca");
+    });
+  }
+  function imgSection(p) {
+    var xs = imgsOf(p.id);
+    return '<div class="wsec"><h4>📷 Foto / rontgen' + (xs.length ? ' (' + xs.length + ')' : '') + '</h4><div class="wthumbs">' +
+      xs.map(function (x) { return '<button class="wthumb" data-wpid="' + esc(p.id) + '" data-wthumb="' + esc(x.id) + '"><img src="' + x.thumb + '" alt=""><span>' + esc(x.label) + ' · ' + esc(fmtDate(x.date)) + '</span></button>'; }).join("") +
+      '<button class="wthumb wadd2" data-wimg="1">＋<span>Tambah foto</span></button></div></div>';
+  }
+  // Full-screen viewer: pinch/double-tap to zoom, ‹ › to move, label editable.
+  function openViewer(id, imgId) { ui.view = { pid: id, img: imgId, zoom: false }; renderViewer(); }
+  function renderViewer() {
+    var V = ui.view, old = document.getElementById("wdView"); if (old) { var u = old.dataset.url; if (u) URL.revokeObjectURL(u); old.remove(); }
+    if (!V) return;
+    var xs = imgsOf(V.pid), i = xs.findIndex(function (x) { return x.id === V.img; }), x = xs[i], p = W.patients[V.pid];
+    if (!x) { ui.view = null; return; }
+    var el = document.createElement("div"); el.id = "wdView"; el.className = "wview" + (V.zoom ? " zoom" : "");
+    el.innerHTML = '<div class="wvbar"><button data-wv="close" aria-label="Tutup">✕</button><input id="wvLabel" value="' + esc(x.label) + '" aria-label="Label"><span>' + esc(fmtDate(x.date)) + ' · ' + (i + 1) + '/' + xs.length + '</span><button data-wv="del" aria-label="Hapus foto">🗑</button></div>' +
+      '<div class="wvimg"><img alt=""></div>' +
+      (xs.length > 1 ? '<button class="wvnav prev" data-wv="prev" aria-label="Sebelumnya">‹</button><button class="wvnav next" data-wv="next" aria-label="Berikutnya">›</button>' : '') +
+      '<div class="wvcap">' + esc(p ? shortName(p) : "") + ' · ketuk 2× untuk zoom</div>';
+    el.addEventListener("click", onViewer);
+    el.addEventListener("dblclick", function (e) { if (e.target.tagName === "IMG") { V.zoom = !V.zoom; el.classList.toggle("zoom", V.zoom); } });
+    el.addEventListener("change", function (e) {
+      if (e.target.id !== "wvLabel") return;
+      var lbl = e.target.value.trim() || "Rontgen"; x.label = lbl;
+      itx("readwrite", function (st) { var g = st.get(x.id); g.onsuccess = function () { if (g.result) { g.result.label = lbl; st.put(g.result); } }; });
+      render();
+    });
+    document.body.appendChild(el);
+    itx("readonly", function (st) { return st.get(x.id); }).then(function (r) {
+      if (!r || !r.blob || !document.body.contains(el)) return;
+      var u = URL.createObjectURL(r.blob); el.dataset.url = u; el.querySelector(".wvimg img").src = u;
+    });
+  }
+  function onViewer(e) {
+    var b = e.target.closest && e.target.closest("[data-wv]"); if (!b) return;
+    var V = ui.view, xs = imgsOf(V.pid), i = xs.findIndex(function (x) { return x.id === V.img; });
+    if (b.dataset.wv === "close") { ui.view = null; return renderViewer(); }
+    if (b.dataset.wv === "prev" || b.dataset.wv === "next") { V.img = xs[(i + (b.dataset.wv === "next" ? 1 : xs.length - 1)) % xs.length].id; V.zoom = false; return renderViewer(); }
+    if (b.dataset.wv === "del") {
+      if (!confirm("Hapus foto ini dari perangkat?")) return;
+      var gone = xs[i]; IMGS[V.pid] = xs.filter(function (x) { return x !== gone; });
+      itx("readwrite", function (st) { st.delete(gone.id); });
+      V.img = IMGS[V.pid].length ? IMGS[V.pid][Math.min(i, IMGS[V.pid].length - 1)].id : null;
+      if (!V.img) ui.view = null;
+      renderViewer(); render();
+    }
+  }
+  document.addEventListener("keydown", function (e) { if (ui.view && e.key === "Escape") { ui.view = null; renderViewer(); } });
+
   function load(cb) {
     chrome.storage.local.get({ olWard: {}, olWardMeta: null }, function (d) {
       W.patients = d.olWard || {};
       if (d.olWardMeta) meta = Object.assign(meta, d.olWardMeta);
       // Discharged patients are deleted after the retention period.
       var cut = Date.now() - (meta.retention || 30) * DAY, n = 0;
-      Object.keys(W.patients).forEach(function (id) { var p = W.patients[id]; if (p.status === "discharged" && (p.dischargedAt || 0) < cut) { delete W.patients[id]; n++; } });
+      var purged = [];
+      Object.keys(W.patients).forEach(function (id) { var p = W.patients[id]; if (p.status === "discharged" && (p.dischargedAt || 0) < cut) { delete W.patients[id]; purged.push(id); n++; } });
       if (n) save();
+      loadImgs().then(function () { if (purged.length) delImgsOf(purged); if (root) render(); });
       if (cb) cb();
     });
   }
@@ -578,7 +722,7 @@
       '<div class="whead"' + (ui.select ? '' : ' data-wtoggle="' + esc(p.id) + '"') + '>' + sel + '<div class="wname"><b>' + esc(shortName(p)) + '</b> <small>' + esc([p.sex, String(p.age || "").replace(/\s*tahun|\s*th\.?$/i, " th")].filter(Boolean).join(" · ")) + '</small>' +
       '<div class="wsub">' + esc(p.room || p.ward || "") + (p.mrn ? ' · RM ' + esc(p.mrn) : '') + ' · day ' + (daysBetween(p.first, today()) + 1) + '</div></div>' +
       '<span class="wcount' + (nTask ? "" : " ok") + '">' + (nTask ? nTask + '<small> to do</small>' : '✓') + '</span></div>';
-    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (s.post ? '<span class="wtag post">' + (s.done ? '✅ Post-op H+' + daysBetween(s.done, today()) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') : 'post-op') + '</span>' : '') +
+    var tags = (s.plan ? '<span class="wtag plan">🔪 ' + esc(s.plan) + '</span>' : '') + (p.logged ? '<span class="wtag logged">📝 di log</span>' : '') + (imgsOf(p.id).length ? '<button class="wtag wimgtag" data-wtoggle="' + esc(p.id) + '">📷 ' + imgsOf(p.id).length + '</button>' : '') + (s.post ? '<span class="wtag post">' + (s.done ? '✅ Post-op H+' + daysBetween(s.done, today()) + (s.what ? ' · ' + esc(s.what.replace(/^pro\s+/i, "")) : '') : 'post-op') + '</span>' : '') +
       (s.opDate ? '<span class="wtag date">🗓 OK ' + esc(fmtDate(s.opDate)) + (opIn != null ? (opIn > 0 ? " · in " + opIn + " d" : opIn === 0 ? " · today" : " · " + (-opIn) + " d ago") : "") + '</span>' : '') +
       (p.missing ? '<span class="wtag miss">not in latest report</span>' : '') +
       f.map(function (x, k) { return k < 3 || open ? flagHtml(x) : flagHtml(x).replace('class="wflag', 'class="wflag wx'); }).join("") +
@@ -610,6 +754,7 @@
       d.A.forEach(function (g) { if (!/OT/i.test(g.by)) h += '<div class="wsec"><h4>Assessment ' + esc(g.by) + '</h4><p>' + g.items.map(esc).join("<br>") + '</p></div>'; });
       if (d.RPS) h += '<details><summary>History (RPS, RPD, MOI)</summary><p>' + esc(d.RPS) + '</p>' + (d.RPD ? '<p><b>RPD</b> ' + esc(d.RPD) + '</p>' : '') + (d.RPO ? '<p><b>RPO</b> ' + esc(d.RPO) + '</p>' : '') + (d.surgHx ? '<p><b>Riw. operasi</b> ' + esc(d.surgHx) + '</p>' : '') + (d.moi ? '<p><b>MOI</b> ' + esc(d.moi) + '</p>' : '') + '</details>';
       if (p.days.length > 1) h += '<details><summary>Earlier days (' + (p.days.length - 1) + ')</summary>' + p.days.slice(0, -1).reverse().map(function (x) { return '<p><b>' + esc(fmtDate(x.date)) + '</b> S: ' + esc(x.day.S || "–") + '<br>P: ' + x.day.P.map(function (g) { return g.items.join("; "); }).map(esc).join(" | ") + '</p>'; }).join("") + '</details>';
+      h += imgSection(p);
       h += '<label class="stack wnote">My notes<textarea rows="2" data-wnote="1" placeholder="Only on this device">' + esc(p.note || "") + '</textarea></label>';
       h += '<div class="wbtns"><button data-wask="1">✨ Ask AI</button><button data-wlog="1">➕ Log case</button>' +
         '<button class="danger" data-wdel="1">🗑 Delete</button></div>';
@@ -617,7 +762,7 @@
     }
     var quick = p.status === "discharged" ? '<button data-wreadmit="1">↩ Aktif lagi</button>' :
       (s.post && s.done ? '<button class="wq2" data-wopundo="1">↩ Belum operasi</button>' : !s.post ? '<button class="wq1" data-wopdone="1">✅ Sudah op/tindakan</button>' : '') + '<button class="wq3" data-wdc="1">🏠 Pulang</button>';
-    if (!ui.select) h += '<div class="wquick">' + quick + '</div>';
+    if (!ui.select) h += '<div class="wquick">' + quick + '<button class="wq4" data-wimg="1" aria-label="Tambah foto rontgen" title="Tambah foto rontgen">📷</button></div>';
     h += '<button class="link wmore" data-wtoggle="' + esc(p.id) + '">' + (open ? "▲ Less" : "▼ Details, labs, imaging") + '</button></div>';
     return h;
   }
@@ -693,8 +838,10 @@
     h += '<details class="wset"><summary>Ward settings & privacy</summary>' +
       '<label class="opt">Delete discharged patients after <select id="wdRet">' + [7, 14, 30, 90].map(function (n) { return '<option' + (meta.retention === n ? " selected" : "") + '>' + n + '</option>'; }).join("") + '</select> days</label>' +
       '<label class="opt"><input type="checkbox" id="wdSync"' + (meta.sync ? " checked" : "") + '> Include ward patients in cloud sync (sends names and RM numbers to your private GitHub repository; earlier versions stay in its history)</label>' +
-      '<p class="muted tiny">The ward list is never in Export backup. On iPhone, keep a passcode/Face ID on the phone.</p>' +
+      '<p class="muted tiny">The ward list is never in Export backup. Photos (📷) stay on this device only: never in backup, cloud sync or AI. On iPhone, keep a passcode/Face ID on the phone.</p>' +
       '<button class="danger" data-wwipe="1">Delete all ward data on this device</button></details>';
+    h += '<input type="file" id="wdImgIn" accept="image/*" multiple hidden>';
+    h += logSheet();
     root.innerHTML = h;
     var so = $("#wdSort", root); if (so) so.value = meta.sort;
     var hd = document.querySelector("header"); if (hd) root.style.setProperty("--whead", hd.offsetHeight + "px");
@@ -723,6 +870,10 @@
       return;
     }
     if (t.dataset.wundo) { doUndo(); return render(); }
+    if (t.dataset.wlsave) return saveLogSheet();
+    if (t.dataset.wlclose && (t.classList.contains("overlay") ? e.target === t : true)) { ui.logSheet = null; return render(); }
+    if ((el = t.closest("[data-wthumb]"))) return openViewer(el.dataset.wpid, el.dataset.wthumb);
+    if (t.closest(".wview")) return onViewer(e);
     if (t.dataset.wselmode) { ui.select = !ui.select; ui.sel = {}; return render(); }
     if (t.dataset.wselall) { visible().forEach(function (q) { ui.sel[q.id] = true; }); return render(); }
     if (t.dataset.wbulkop || t.dataset.wbulkdc) {
@@ -742,14 +893,15 @@
     }
     if ((el = t.closest("[data-wdcid]"))) { discharge([W.patients[el.dataset.wdcid]]); return render(); }
     if ((el = t.closest("[data-wkeep]"))) { var k = W.patients[el.dataset.wkeep]; k.missing = false; k.t = Date.now(); save(); return render(); }
-    if (t.dataset.wwipe) { if (!confirm("Delete every ward patient on this device?")) return; W.patients = {}; save(); return render(); }
+    if (t.dataset.wwipe) { if (!confirm("Delete every ward patient (and their photos) on this device?")) return; W.patients = {}; save(); IMGS = {}; itx("readwrite", function (st) { st.clear(); }).catch(function () {}); return render(); }
     if (!p) return;
     if ((el = t.closest("[data-wpromote]"))) { var pt = p.todos[+el.dataset.wpromote]; pt.mine = true; pt.done = false; p.t = Date.now(); save(); toast("Added to to-do"); return render(); }
     if (t.dataset.wdc) { discharge([p]); return render(); }
     if (t.dataset.wopdone) { markOp([p]); return render(); }
     if (t.dataset.wopundo) { setUndo(shortName(p) + ": tanda operasi dihapus", [snap(p)]); delete p.opDone; delete p.opWhat; p.t = Date.now(); save(); return render(); }
+    if (t.dataset.wimg) { ui.imgFor = p.id; var fi = $("#wdImgIn", root); fi.value = ""; fi.click(); return; }
     if (t.dataset.wreadmit) { p.status = "active"; delete p.dischargedAt; p.t = Date.now(); save(); return render(); }
-    if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " from the ward list?")) return; delete W.patients[p.id]; save(); return render(); }
+    if (t.dataset.wdel) { if (!confirm("Delete " + shortName(p) + " (and their photos) from the ward list?")) return; delImgsOf([p.id]); delete W.patients[p.id]; save(); return render(); }
     if (t.dataset.wask) { var qq = prompt("Ask about " + shortName(p) + ":", "What should I do today for this patient, and is anything missing before surgery?"); if (qq) askAI(qq, p.id); return; }
     if (t.dataset.wlog) {
       var s = surgical(p), d = latest(p).day;
@@ -758,6 +910,7 @@
     }
   }
   function onChange(e) {
+    if (e.target.id === "wdImgIn") { var fl = Array.prototype.slice.call(e.target.files || []); if (ui.imgFor && fl.length) addImages(ui.imgFor, fl); return; }
     var t = e.target, card = t.closest(".wcard"), p = card ? W.patients[card.dataset.pid] : null;
     if (t.id === "wdSort") { meta.sort = t.value; saveMeta(); return render(); }
     if (t.id === "wdLang") { meta.lang = t.checked ? "id" : ""; return saveMeta(); }

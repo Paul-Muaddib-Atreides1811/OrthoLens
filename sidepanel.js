@@ -651,6 +651,23 @@
   $$("[data-cmode]").forEach(function (b) { b.addEventListener("click", function () { setCaseMode(b.dataset.cmode); (caseMode === "custom" ? form.elements.dx : form.elements.procedure).focus(); }); });
   setCaseMode(caseMode);
   // Ward → "Log as case": fill the custom form (no patient identifiers are copied).
+  // Ward → "Sudah op" sheet: add custom cases directly (diagnosis + tindakan only).
+  window.OrthoLensCaseAdd = function (list) {
+    var n = 0;
+    list.forEach(function (o, i) {
+      var txt = (o.dx || "") + " " + (o.tx || ""), cat = "";
+      for (var k = 0; k < CAT_GUESS.length; k++) if (CAT_GUESS[k][0].test(txt)) { cat = CAT_GUESS[k][1]; break; }
+      var last = S.cases[S.cases.length - 1] || {};
+      S.cases.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + i, date: o.date || localDate(), role: o.role || last.role || "Surgeon",
+        procedure: o.dx && o.tx ? o.dx + " pro " + o.tx : o.dx || o.tx, cpt: "", category: cat || "Other", attending: "", site: last.site || "", rotation: last.rotation || "", notes: "",
+        custom: true, dx: o.dx || "", tx: o.tx || "", src: "ward" });
+      n++;
+    });
+    if (n) { saveCases(); renderCases(); }
+    return n;
+  };
+  window.OrthoLensCaseRoles = function () { return Array.prototype.map.call(form.elements.role.options, function (o) { return o.value; }); };
+  window.OrthoLensCaseLastRole = function () { var c = S.cases[S.cases.length - 1]; return c && c.role; };
   window.OrthoLensCaseFill = function (o) {
     showTab("log"); setCaseMode("custom");
     form.elements.dx.value = o.dx || ""; form.elements.tx.value = o.tx || ""; catTouched = false; guessCat();
