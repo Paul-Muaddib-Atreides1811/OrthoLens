@@ -1,4 +1,4 @@
-/* OrthoLens: logo intro. Plays the first time the app opens (or every time, if chosen in Settings).
+/* OrthoLens: logo intro. Plays every time the app opens (can be switched off in Settings → Display).
  * Tap anywhere to skip. If the video can't autoplay (e.g. iPhone Low Power Mode), the final logo frame shows briefly. */
 (function () {
   var KEY_SEEN = "olIntroSeen", KEY_EVERY = "olIntroEvery", BG = "#212c37";
@@ -46,14 +46,14 @@
     setTimeout(close, 8000);
   }
 
-  var every = get(KEY_EVERY) === "1";
+  var every = get(KEY_EVERY) !== "0"; // on unless switched off
   if (every || !get(KEY_SEEN)) { set(KEY_SEEN, "1"); play(); }
 
   // Settings → Display: replay, and "every time" option.
   function wire() {
     var btn = document.getElementById("introPlay"), cb = document.getElementById("introEvery");
     if (btn) btn.addEventListener("click", function () { play(true); });
-    if (cb) { cb.checked = get(KEY_EVERY) === "1"; cb.addEventListener("change", function () { set(KEY_EVERY, cb.checked ? "1" : null); }); }
+    if (cb) { cb.checked = get(KEY_EVERY) !== "0"; cb.addEventListener("change", function () { set(KEY_EVERY, cb.checked ? "1" : "0"); }); }
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
   window.OrthoLensIntro = { play: play };
