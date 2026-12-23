@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.32.0";</script>
+  <script>window.ORTHOLENS_VERSION = "2.33.0";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens</title>
@@ -120,45 +120,53 @@
 
     <!-- Settings -->
     <section id="set" class="tab">
-      <h3>📚 My ebooks</h3>
-      <div id="libBox"></div>
+      <div class="sgrp"><h3 class="sh">AI</h3><div class="scard" id="aiSetBox"></div></div>
 
-      <h3>☁️ Cloud sync (laptop ⇄ iPhone)</h3>
-      <div id="cloudBox"></div>
+      <div class="sgrp"><h3 class="sh">My ebooks</h3><div class="scard" id="libBox"></div></div>
 
-      <h3>Display</h3>
-      <div class="row textsize">Text size
-        <button data-zoom="0.92">S</button><button data-zoom="1">M</button><button data-zoom="1.12">L</button><button data-zoom="1.25">XL</button>
-        <button class="link ext-only" id="showKeys">⌨ Keyboard shortcuts</button>
-      </div>
-      <div class="row introrow"><button id="introPlay">▶ Play intro</button>
-        <label class="opt"><input type="checkbox" id="introEvery"> Show intro every time the app opens</label></div>
+      <div class="sgrp"><h3 class="sh">Cloud sync <span>laptop ⇄ iPhone</span></h3><div class="scard" id="cloudBox"></div></div>
 
-      <div class="ext-only">
-      <h3>Highlight popup</h3>
-      <label class="opt"><input type="radio" name="popupMode" value="all"> On for all sites</label>
-      <label class="opt"><input type="radio" name="popupMode" value="allow"> Only on the sites listed below</label>
-      <label class="opt"><input type="radio" name="popupMode" value="off"> Off (right-click menu only)</label>
-      <label class="stack">Allowed sites (one per line, e.g. <code>pubmed.ncbi.nlm.nih.gov</code> or <code>myhospital.org</code>)
-        <textarea id="allowSites" rows="3" spellcheck="false"></textarea></label>
-      <label class="stack">Never show on (one per line)
-        <textarea id="blockSites" rows="3" spellcheck="false"></textarea></label>
-      <p class="muted">Right-click selected text and choose <em>Look up in OrthoLens</em>, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> to open this panel. Change the shortcut at <code>chrome://extensions/shortcuts</code>.</p>
+      <div class="sgrp"><h3 class="sh">Display</h3>
+        <div class="scard slist">
+          <div class="srow textsize"><span>Text size</span>
+            <div class="seg"><button data-zoom="0.92">S</button><button data-zoom="1">M</button><button data-zoom="1.12">L</button><button data-zoom="1.25">XL</button></div></div>
+          <label class="srow introrow"><span>Show intro every time the app opens</span><input type="checkbox" class="switch" id="introEvery"></label>
+          <div class="srow"><span>Intro video</span><button id="introPlay" class="sbtn">Play</button></div>
+          <div class="srow ext-only"><span>Keyboard shortcuts</span><button class="sbtn" id="showKeys">Show</button></div>
+        </div>
       </div>
 
-      <h3>Storage on this device</h3>
-      <p class="muted" id="storeInfo">Checking…</p>
-
-      <h3>Backup</h3>
-      <p class="muted">Export or restore your pearls, favorites, verifications, quiz progress and case log as a JSON file.</p>
-      <div class="row">
-        <button id="backupExport">Export backup</button>
-        <label class="filebtn">Import backup <input id="backupImport" type="file" accept="application/json,.json"></label>
+      <div class="sgrp ext-only"><h3 class="sh">Highlight popup</h3>
+        <div class="scard">
+          <div class="sradio">
+            <label><input type="radio" name="popupMode" value="all"> On for all sites</label>
+            <label><input type="radio" name="popupMode" value="allow"> Only on the sites listed below</label>
+            <label><input type="radio" name="popupMode" value="off"> Off (right-click menu only)</label>
+          </div>
+          <label class="stack">Allowed sites, one per line
+            <textarea id="allowSites" rows="3" spellcheck="false" placeholder="pubmed.ncbi.nlm.nih.gov"></textarea></label>
+          <label class="stack">Never show on, one per line
+            <textarea id="blockSites" rows="3" spellcheck="false"></textarea></label>
+        </div>
+        <p class="sfoot">Right-click selected text and choose <em>Look up in OrthoLens</em>, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>. Change the shortcut at <code>chrome://extensions/shortcuts</code>.</p>
       </div>
 
-      <h3>About</h3>
-      <p class="muted">OrthoLens is an educational quick reference. It doesn't replace clinical judgment, primary sources or your institution's protocols. Each card lists its source; use <em>Mark as verified</em> once you've checked a card yourself. Your data and ebooks stay in this browser. The only network requests are the AI requests you start, which go to Anthropic or Google with your own key.</p>
-      <p class="muted" id="version"></p>
+      <div class="sgrp"><h3 class="sh">Data on this device</h3>
+        <div class="scard slist">
+          <div class="srow sstore"><p class="muted" id="storeInfo">Checking…</p></div>
+          <div class="srow"><span>Backup file<small>Pearls, favorites, verifications, quiz progress, case log</small></span>
+            <div class="sbtns"><button id="backupExport" class="sbtn">Export</button><label class="filebtn sbtn">Import<input id="backupImport" type="file" accept="application/json,.json"></label></div></div>
+        </div>
+        <p class="sfoot">Ward patients and API keys are never put in a backup file.</p>
+      </div>
+
+      <div class="sgrp"><h3 class="sh">About</h3>
+        <div class="scard sabout">
+          <p>OrthoLens is an educational quick reference. It doesn't replace clinical judgment, primary sources or your institution's protocols.</p>
+          <p class="muted">Each card lists its source; mark it verified once you've checked it. Your data and ebooks stay on this device. The only network requests are the AI requests you start, sent to Anthropic or Google with your own key, and cloud sync if you switch it on.</p>
+          <p class="muted" id="version"></p>
+        </div>
+      </div>
     </section>
   </main>
   <div id="toast" role="status"></div>
