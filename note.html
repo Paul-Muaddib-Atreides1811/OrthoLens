@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <script>window.ORTHOLENS_VERSION = "2.40.0";</script>
+  <script>window.ORTHOLENS_VERSION = "2.40.1";</script>
   <script src="chrome-shim.js"></script>
   
   <title>OrthoLens note</title>
@@ -21,14 +21,13 @@
     .ntop { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 0 0 16px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
     .ntop .brand { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--fg); }
     .ntop .brand img { width: 28px; height: 28px; border-radius: 6px; display: block; }
-    .ntop #print { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 10px; font-size: 14px; }
     .bknote h3 { font-size: 22px; } .bknote h4 { font-size: 16px; margin-top: 18px; }
     @media print { .ntop { display: none; } body { padding: 0; } }
   </style>
   <link rel="stylesheet" href="phone.css">
 </head>
 <body>
-  <div class="ntop"><span class="brand"><img src="icons/icon48.png" alt="">OrthoLens</span><button id="print">🖨 Print / save as PDF</button></div>
+  <div class="ntop"><span class="brand"><img src="icons/icon48.png" alt="">OrthoLens</span></div>
   <div id="note"></div>
   <script src="icons.js"></script>
   <script src="note.js"></script>
